@@ -1,5 +1,7 @@
 # huaci · select-to-translate for Windows
 
+[![check](https://github.com/Rageer0518/huaci/actions/workflows/check.yml/badge.svg)](https://github.com/Rageer0518/huaci/actions/workflows/check.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-2F6FEB.svg)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](#)
+
 **Select text anywhere on screen, click the little bubble, get the translation in place.**
 
 No browser extension, no injected hooks into apps, no Electron shell. It works in browsers, PDF readers, Word, Notepad, chat apps — anything that can copy.

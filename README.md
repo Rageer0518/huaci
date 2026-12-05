@@ -1,5 +1,7 @@
 # 划词译 · huaci
 
+[![check](https://github.com/Rageer0518/huaci/actions/workflows/check.yml/badge.svg)](https://github.com/Rageer0518/huaci/actions/workflows/check.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-2F6FEB.svg)](LICENSE) [![Platform](https://img.shields.io/badge/platform-Windows-0078D4.svg)](#)
+
 **在屏幕任意位置划词，点一下小气泡，就地翻译。**
 
 不绑定任何软件——浏览器、PDF、Word、记事本、聊天窗口都能用。打开即用，不需要注册，默认也不需要 API Key。
