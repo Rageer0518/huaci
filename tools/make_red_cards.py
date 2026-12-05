@@ -317,16 +317,16 @@ def c8_cta():
 
     d.text((M, 640), "MIT 协议 · 代码全部开源", font=font(REG, 36), fill=DIM)
 
-    # 小红书不允许站外网址（会被判引流限流），这里只做搜索引导
+    # 小红书把「站外网址」和「引导去主页」都判为引流，这里一个外部指向都不留，
+    # 只做站内互动引导（点赞/收藏/评论）。
     d.rounded_rectangle([M, 750, W - M, 920], radius=24, fill=mix((255, 255, 255), 0.08),
                         outline=mix((255, 255, 255), 0.14))
-    d.text((M + 40, 780), "搜索  huaci", font=font(BOLD, 46), fill=TEXT)
-    d.text((M + 40, 850), "项目地址放在我的主页简介里", font=font(REG, 28), fill=FAINT)
+    d.text((M + 40, 782), "有问题评论区说", font=font(BOLD, 44), fill=TEXT)
+    d.text((M + 40, 852), "我改得比你想的快", font=font(REG, 28), fill=FAINT)
 
-    block(d, (M, 980), "用着有问题、或者想加什么功能，\n去项目主页提 issue，我改得快。",
-          font(REG, 34), DIM, W - M * 2, 1.6)
+    d.text((M, 990), "觉得有用，点个收藏。", font=font(REG, 34), fill=DIM)
 
-    d.text((M, H - M - 40), "划词译 · huaci", font=font(REG, 28), fill=(90, 90, 96))
+    d.text((M, H - M - 40), "划词译 · v1.2", font=font(REG, 28), fill=(90, 90, 96))
     page_number(d, 8)
     img.save(os.path.join(OUT, "08-cta.png"))
 
