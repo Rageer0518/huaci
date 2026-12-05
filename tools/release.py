@@ -49,8 +49,10 @@ def run(cmd, cwd=ROOT, check=True, env=None, capture=True):
         e["PATH"] = GCM_DIR + os.pathsep + e.get("PATH", "")
     if env:
         e.update(env)
+    e.setdefault("PYTHONIOENCODING", "utf-8")
     p = subprocess.run(cmd, cwd=cwd, env=e, shell=isinstance(cmd, str),
-                       capture_output=capture, text=True)
+                       capture_output=capture, text=True,
+                       encoding="utf-8", errors="replace")
     if check and p.returncode != 0:
         log((p.stdout or "")[-800:])
         log((p.stderr or "")[-800:])
@@ -156,7 +158,8 @@ def github_api(version: str, notes: list, zip_path: str):
         e["PATH"] = GCM_DIR + os.pathsep + e.get("PATH", "")
     p = subprocess.run(["git", "credential", "fill"],
                        input="protocol=https\nhost=github.com\n\n",
-                       capture_output=True, text=True, env=e, timeout=180)
+                       capture_output=True, text=True, env=e, timeout=180,
+                       encoding="utf-8", errors="replace")
     creds = dict(ln.split("=", 1) for ln in p.stdout.splitlines() if "=" in ln)
     token, user = creds.get("password", ""), creds.get("username", "")
     if not token:
@@ -204,6 +207,8 @@ def main():
         raise SystemExit("版本号要写成 x.y.z")
     old = read_version()
     log(f"当前版本 {old} → {new}")
+    if old == new:
+        log("版本号已是目标值，跳过 bump")
 
     if git("tag", "-l", f"v{new}", check=False).stdout.strip():
         raise SystemExit(f"tag v{new} 已经存在")
@@ -214,7 +219,8 @@ def main():
         log("dry-run：检查通过，不做任何修改")
         return 0
 
-    bump_version(new, old)
+    if old != new:
+        bump_version(new, old)
     zip_path = build_portable(args.portable_dir, new)
 
     git("add", "-A")
