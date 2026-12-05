@@ -32,7 +32,9 @@ RUNTIME_FILES = [
     "app.py", "sys_win.py", "translate.py", "ui.py", "bubble.py",
     "tray.py", "usage.py", "config.py", "config.example.json", "LICENSE",
 ]
-LAUNCHERS = ["启动划词译.vbs", "安装快捷键.vbs"]
+# 便携版特有的启动器留在骨架里；仓库里只有共享的安装器
+LAUNCHERS = ["安装快捷键.vbs"]
+PORTABLE_ONLY = ["启动划词译.vbs", "使用说明.txt"]
 GCM_DIR = r"C:\Program Files\Git\mingw64\bin"
 
 
@@ -105,6 +107,9 @@ def build_portable(portable_dir: str, version: str) -> str:
         shutil.copy2(os.path.join(ROOT, name), os.path.join(portable_dir, name))
     for name in LAUNCHERS:
         shutil.copy2(os.path.join(ROOT, name), os.path.join(portable_dir, name))
+    for name in PORTABLE_ONLY:          # 只检查存在，不从仓库拷
+        if not os.path.exists(os.path.join(portable_dir, name)):
+            raise SystemExit(f"便携版骨架缺 {name}")
     shutil.copy2(os.path.join(ROOT, "README.md"),
                  os.path.join(portable_dir, "使用说明.md"))
     shutil.copytree(os.path.join(ROOT, "assets"),
