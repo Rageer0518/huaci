@@ -7,7 +7,7 @@
 不绑定任何软件——浏览器、PDF、Word、记事本、聊天窗口都能用。打开即用，不需要注册，默认也不需要 API Key。
 
 <p align="center">
-  <img src="docs/screenshot-panel.png" width="820" alt="翻译面板">
+  <img src="docs/demo.gif" width="760" alt="选中 → 气泡 → 面板">
 </p>
 
 <p align="center">

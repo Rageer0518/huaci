@@ -7,7 +7,7 @@
 No browser extension, no injected hooks into apps, no Electron shell. It works in browsers, PDF readers, Word, Notepad, chat apps — anything that can copy.
 
 <p align="center">
-  <img src="docs/screenshot-panel.png" width="820" alt="Translation panel">
+  <img src="docs/demo.gif" width="760" alt="Select → bubble → panel">
 </p>
 
 <p align="center">
