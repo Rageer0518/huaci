@@ -76,8 +76,14 @@ copy config.example.json config.json
 | `Ctrl+Shift+O` | 打开设置 |
 | `Ctrl+Shift+Q` | 退出 |
 | `Esc` | 关闭面板 |
+| `Ctrl+Alt+H` | **启动程序**（程序没在跑时也能用） |
 
 面板可拖动，「复制」拿译文，点面板外自动收起。
+
+> `Ctrl+Shift+*` 这几个热键是**程序运行时自己注册**的，程序没跑就没人监听。
+> `Ctrl+Alt+H` 不一样——它挂在 Windows 开始菜单的快捷方式上，由资源管理器处理，
+> 所以能把你从「程序没开」的状态里拉起来。重装/改键：
+> `python tools/install_hotkey.py`（可带参数，如 `python tools/install_hotkey.py CTRL+ALT+F`）。
 
 ## 配置
 

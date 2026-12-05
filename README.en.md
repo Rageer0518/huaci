@@ -74,8 +74,14 @@ Optional autostart: double-click `autostart_on.vbs` to install, `autostart_off.v
 | `Ctrl+Shift+O` | Settings |
 | `Ctrl+Shift+Q` | Quit |
 | `Esc` | Close the panel |
+| `Ctrl+Alt+H` | **Launch the app** (works even when it isn't running) |
 
 The panel can be dragged; `复制` copies the translation; clicking outside dismisses it.
+
+> The `Ctrl+Shift+*` hotkeys are registered by the app itself, so they do nothing while it
+> isn't running. `Ctrl+Alt+H` lives on a Start Menu shortcut and is handled by Explorer,
+> which is why it can start the app. Reinstall / change it with
+> `python tools/install_hotkey.py CTRL+ALT+F`.
 
 ## Configuration
 
