@@ -19,7 +19,7 @@ Windows 10 / 11 · [MIT](LICENSE) · [中文](README.md)
 
 ## Download
 
-- **Portable build (recommended)** → [huaci-portable-v1.2.0-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.0/huaci-portable-v1.2.0-win64.zip)
+- **Portable build (recommended)** → [huaci-portable-v1.2.1-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.1/huaci-portable-v1.2.1-win64.zip)
   Unzip and double-click `启动划词译.vbs`. **No Python installation required** (~20 MB)
 - **From source** → `pip install -r requirements.txt`, then double-click `启动.vbs`
 
@@ -81,7 +81,8 @@ The panel can be dragged; `复制` copies the translation; clicking outside dism
 > The `Ctrl+Shift+*` hotkeys are registered by the app itself, so they do nothing while it
 > isn't running. `Ctrl+Alt+H` lives on a Start Menu shortcut and is handled by Explorer,
 > which is why it can start the app. Reinstall / change it with
-> `python tools/install_hotkey.py CTRL+ALT+F`.
+> Double-click **`安装快捷键.vbs`** once. To change it:
+> `powershell -ExecutionPolicy Bypass -File tools\install_hotkey.ps1 -Hotkey "CTRL+ALT+F"`.
 
 ## Configuration
 

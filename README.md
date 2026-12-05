@@ -19,7 +19,7 @@ Windows 10 / 11 · [MIT](LICENSE) · [English](README.en.md)
 
 ## 下载
 
-- **免安装便携版（推荐）** → [huaci-portable-v1.2.0-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.0/huaci-portable-v1.2.0-win64.zip)
+- **免安装便携版（推荐）** → [huaci-portable-v1.2.1-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.1/huaci-portable-v1.2.1-win64.zip)
   解压后双击 `启动划词译.vbs`，**不需要安装 Python**（约 20 MB）
 - **从源码运行** → `pip install -r requirements.txt`，然后双击 `启动.vbs`
 
@@ -85,7 +85,8 @@ copy config.example.json config.json
 > `Ctrl+Shift+*` 这几个热键是**程序运行时自己注册**的，程序没跑就没人监听。
 > `Ctrl+Alt+H` 不一样——它挂在 Windows 开始菜单的快捷方式上，由资源管理器处理，
 > 所以能把你从「程序没开」的状态里拉起来。重装/改键：
-> `python tools/install_hotkey.py`（可带参数，如 `python tools/install_hotkey.py CTRL+ALT+F`）。
+> 装一次就行：双击根目录的 **`安装快捷键.vbs`**。想换键：
+> `powershell -ExecutionPolicy Bypass -File tools\install_hotkey.ps1 -Hotkey "CTRL+ALT+F"`。
 
 ## 配置
 
