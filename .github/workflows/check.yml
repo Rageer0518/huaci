@@ -1,0 +1,32 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Byte-compile every module
+        run: |
+          python -m py_compile app.py sys_win.py translate.py ui.py bubble.py tray.py usage.py config.py
+
+      - name: Import smoke test (no GUI, no hooks)
+        run: |
+          python -c "import config, sys_win, translate, bubble, usage; print('imports ok')"
+
+      - name: Check the renderer produces a sane bitmap
+        run: |
+          python -c "import sys; sys.path.insert(0,'.'); import bubble; img,pad,cw,ch = bubble.render('pill_light', 1.0); assert img.size == (cw+2*pad, ch+2*pad), img.size; print('render ok', img.size)"

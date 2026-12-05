@@ -1,0 +1,5 @@
+# 划词译 —— Windows 全局划词翻译
+# 只用 Python 标准库 + 这三个（都是纯 Python 轮子，免编译）
+requests>=2.28
+Pillow>=10.0
+pywin32>=306        # 剪贴板读写

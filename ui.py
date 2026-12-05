@@ -1,0 +1,890 @@
+# -*- coding: utf-8 -*-
+"""界面层：划词后的圆形小气泡、翻译面板、设置窗口、提示条。
+
+几个关键决定：
+  * 气泡/面板带 WS_EX_NOACTIVATE —— 点击不抢焦点，源程序的选区才不会丢。
+  * 不用 Text 控件显示译文，而是自己按像素宽度折行后交给 Label。原因：Tk 的自动折行
+    会把一整段中文当成"一个单词"，导致首行只放得下英文；而且它报的行数不准，面板高度
+    会算错、被裁掉一行。自己折行后高度是确定的。
+  * 无边框 + 圆角 + 置顶 + 淡入，尺寸按系统缩放。
+"""
+from __future__ import annotations
+
+import base64
+import io
+import os
+import tkinter as tk
+from tkinter import font as tkfont
+
+from PIL import Image, ImageDraw, ImageFont
+
+import bubble
+import sys_win
+
+
+# ------------------------------------------------------------------ 主题
+class T:
+    BG = "#1C1C1E"          # 面板底色（近黑，略带暖）
+    SURFACE = "#2C2C2E"     # 输入框 / 次级面
+    BG_SOFT = "#3A3A3C"
+    HAIR = "#3A3A3C"
+    SELECT = "#48484A"      # 选中态填充
+    TEXT = "#F2F2F7"
+    DIM = "#AEAEB2"
+    FAINT = "#8E8E93"
+    ACCENT = "#0A84FF"      # 只在少数地方用：保存、已复制、聚焦
+    ACCENT_HI = "#3D9BFF"
+    ACCENT_INK = "#FFFFFF"
+    DANGER = "#FF453A"
+
+
+# 字号（96 DPI 下的像素，运行时按缩放换算）—— 屏幕上偏大一点更舒服
+F_TRANS, F_ORIG, F_META, F_FOOT = 16.5, 12.5, 11.5, 10.5
+
+
+def _hwnd(win: tk.Misc) -> int:
+    try:
+        h = win.winfo_id()
+        parent = sys_win.user32.GetParent(h)
+        return parent or h
+    except Exception:
+        return 0
+
+
+def point_in(rect, x, y) -> bool:
+    if not rect:
+        return False
+    l, t, r, b = rect
+    return l <= x <= r and t <= y <= b
+
+
+def pick_family() -> str:
+    try:
+        fams = set(tkfont.families())
+    except Exception:
+        fams = set()
+    for name in ("Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", "Segoe UI"):
+        if name in fams:
+            return name
+    return "Segoe UI"
+
+
+# ------------------------------------------------------------------ 折行
+_CJK_RANGES = (
+    (0x2E80, 0x303F), (0x3040, 0x30FF), (0x3400, 0x4DBF), (0x4E00, 0x9FFF),
+    (0xAC00, 0xD7AF), (0xF900, 0xFAFF), (0xFE30, 0xFE4F), (0xFF00, 0xFF60),
+    (0xFFE0, 0xFFE6),
+)
+NO_START = set("，。、；：！？）」』】》〉·…%〕”’,.;:!?)]}\"'·")
+NO_END = set("（「『【《〈〔([{\"'")
+
+
+def _is_cjk(ch: str) -> bool:
+    o = ord(ch)
+    for lo, hi in _CJK_RANGES:
+        if lo <= o <= hi:
+            return True
+    return False
+
+
+def _units(para: str):
+    """切成折行单元：中文/全角标点逐字，英文按词，空格单独。"""
+    out, i, n = [], 0, len(para)
+    while i < n:
+        c = para[i]
+        if c == " ":
+            out.append(" ")
+            i += 1
+        elif _is_cjk(c):
+            out.append(c)
+            i += 1
+        else:
+            j = i
+            while j < n and para[j] != " " and not _is_cjk(para[j]):
+                j += 1
+            out.append(para[i:j])
+            i = j
+    return out
+
+
+def wrap_text(text: str, font: tkfont.Font, width: int, max_lines: int = None):
+    """按像素宽度折行，返回 (行列表, 是否被截断)。不溢出、标点不落行首。"""
+    width = max(40, int(width))
+    lines = []
+    for para in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        cur, curw = "", 0.0
+        for u in _units(para):
+            if u == " ":
+                if cur:
+                    cur += " "
+                    curw += font.measure(" ")
+                continue
+            w = font.measure(u)
+            if not cur:
+                if u[0] in NO_START and lines:
+                    lines[-1] += u
+                    continue
+                cur, curw = u, w
+            elif curw + w <= width:
+                cur += u
+                curw += w
+            elif u[0] in NO_START:
+                cur += u                      # 标点悬挂，允许轻微溢出
+                curw += w
+            else:
+                tail = ""
+                while cur and cur[-1] in NO_END and len(cur) > 1:
+                    tail = cur[-1] + tail
+                    cur = cur[:-1]
+                lines.append(cur.rstrip())
+                cur = tail + u
+                curw = font.measure(cur)
+        lines.append(cur.rstrip())
+    if max_lines and len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while last and font.measure(last + "…") > width:
+            last = last[:-1]
+        lines[-1] = last + "…"
+        return [ln for ln in lines if ln != ""] or ["…"], True
+    return lines, False
+
+
+
+# ------------------------------------------------------------------ 圆角胶囊（图片渲染）
+# Tk 的 Label 画不出圆角，方角按钮一眼就是"网页感"。这里用 PIL 画好带 alpha 的胶囊，
+# 再以 PNG 塞进 Tk（PhotoImage 支持 base64 PNG），圆角和字都是抗锯齿的。
+_CHIP_CACHE = {}
+
+
+def _font_file(text: str = "") -> str:
+    """按文字挑字体：PIL 没有字体回退，韩文得单独用 Malgun Gothic。"""
+    hangul = any(0xAC00 <= ord(c) <= 0xD7AF or 0x1100 <= ord(c) <= 0x11FF
+                 for c in text)
+    if hangul:
+        for p in ("C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/malgunbd.ttf"):
+            if os.path.exists(p):
+                return p
+    for p in ("C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/msyhbd.ttc",
+              "C:/Windows/Fonts/simhei.ttf"):
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+def _chip_png(text: str, px: int, fill, fg, radius: int, pad_x: int,
+              height: int, bold: bool = False) -> str:
+    key = (text, px, fill, fg, radius, pad_x, height, bold)
+    if key in _CHIP_CACHE:
+        return _CHIP_CACHE[key]
+    S = 3
+    try:
+        f = ImageFont.truetype(_font_file(text), int(px * S))
+    except Exception:
+        f = ImageFont.load_default()
+
+    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+    bbox = probe.textbbox((0, 0), text, font=f)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    w = int(tw / S) + pad_x * 2
+    h = int(height)
+
+    img = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    if fill:
+        d.rounded_rectangle([0, 0, w * S - 1, h * S - 1], radius=radius * S, fill=fill)
+    d.text(((w * S - tw) / 2 - bbox[0], (h * S - th) / 2 - bbox[1]),
+           text, font=f, fill=fg)
+
+    out = img.resize((w, h), Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    _CHIP_CACHE[key] = b64
+    return b64
+
+
+class ImageChip:
+    """一个图片胶囊按钮，支持多状态（normal / hover / on），点击回调。"""
+
+    def __init__(self, parent, bg, text, states, px=13, pad_x=15, height=36,
+                 radius=10, bold=False, on_click=None):
+        self.states = {}
+        for name, (fill, fg) in states.items():
+            self.states[name] = tk.PhotoImage(
+                data=_chip_png(text, px, fill, fg, radius, pad_x, height, bold))
+        self.current = "normal" if "normal" in self.states else next(iter(self.states))
+        self.widget = tk.Label(parent, image=self.states[self.current], bd=0,
+                               bg=bg, cursor="hand2" if on_click else "")
+        self.on_click = on_click
+        if on_click:
+            self.widget.bind("<Button-1>", lambda e: on_click())
+        if "hover" in self.states:
+            self.widget.bind("<Enter>", lambda e: self._hover(True))
+            self.widget.bind("<Leave>", lambda e: self._hover(False))
+        self._hovering = False
+
+    def _hover(self, on):
+        self._hovering = on
+        if on and "hover" in self.states:
+            self.widget.configure(image=self.states["hover"])
+        else:
+            self.widget.configure(image=self.states[self.current])
+
+    def set(self, name):
+        self.current = name
+        self.widget.configure(image=self.states[name])
+class Overlay:
+    """所有浮窗的宿主，由主程序驱动。"""
+
+    def __init__(self, root: tk.Tk, cfg: dict):
+        self.root = root
+        self.cfg = cfg
+        self.s = sys_win.dpi_scale()
+        try:
+            self.family = pick_family()
+        except Exception:
+            self.family = "Segoe UI"
+
+        here = os.path.dirname(os.path.abspath(__file__))
+        self.icon_path = os.path.join(here, "assets", "huaci.ico")
+        self.logo_path = os.path.join(here, "assets", "logo.png")
+
+        self.on_bubble_click = None
+        self._bubble = None
+        self._panel = None
+        self._toast = None
+        self._toast_job = None
+        self._fonts = {}
+        self.bubble_rect = None
+        self.panel_rect = None
+
+    # ------------------------------------------------------------ 工具
+    def px(self, v: float) -> int:
+        return int(round(v * self.s))
+
+    def font(self, px: float, bold: bool = False):
+        return (self.family, -self.px(px), "bold" if bold else "normal")
+
+    def tkfont(self, px: float) -> tkfont.Font:
+        key = round(px, 1)
+        if key not in self._fonts:
+            self._fonts[key] = tkfont.Font(family=self.family, size=-self.px(px))
+        return self._fonts[key]
+
+    def apply_icon(self, win: tk.Misc) -> None:
+        try:
+            if self.icon_path and os.path.exists(self.icon_path):
+                win.iconbitmap(self.icon_path)
+        except Exception:
+            pass
+
+    def _noactivate(self, win: tk.Toplevel):
+        win.update_idletasks()
+        hwnd = _hwnd(win)
+        if hwnd:
+            sys_win.make_noactivate(hwnd)
+        return hwnd
+
+    def _prepare_noactivate(self, win: tk.Toplevel) -> None:
+        """在窗口第一次显示之前就设好 WS_EX_NOACTIVATE。
+
+        只在上屏之后设置是不够的：窗口映射的那一瞬间就会抢走前台焦点，源程序的
+        选区随之失效，紧接着发的 Ctrl+C 也会打到我们自己的窗口上。
+        """
+        try:
+            h = win.winfo_id()                       # 创建原生窗口，但还不显示
+            for hwnd in (h, sys_win.user32.GetParent(h)):
+                if hwnd:
+                    sys_win.make_noactivate(hwnd)
+        except Exception:
+            pass
+
+    # ------------------------------------------------------------ 小圆点
+    def show_bubble(self, x: int, y: int):
+        """划词后的小气泡：分层窗口（逐像素透明），边缘是平滑的。"""
+        self.hide_bubble()
+        style = self.cfg.get("bubble_style", "pill_light")
+        img, pad, cw, ch = bubble.render(style, self.s)
+        l, t, r, b = sys_win.work_area(x, y)
+        bx = min(max(l + 4, x + self.px(10)), max(l + 4, r - cw - 4))
+        by = min(max(t + 4, y + self.px(14)), max(t + 4, b - ch - 4))
+        if self._bubble is None:
+            self._bubble = bubble.Bubble()
+        self._bubble.show(img, pad, bx, by)
+        self.bubble_rect = (bx, by, bx + cw, by + ch)
+
+    def _bubble_clicked(self):
+        cb = self.on_bubble_click
+        self.hide_bubble()
+        if cb:
+            cb()
+
+    def hide_bubble(self):
+        self.bubble_rect = None
+        if self._bubble is not None:
+            try:
+                self._bubble.hide()
+            except Exception:
+                pass
+
+    def bubble_visible(self) -> bool:
+        return self.bubble_rect is not None
+
+    # ------------------------------------------------------------ 翻译面板
+    def show_loading(self, x: int, y: int, src_hint: str = "", target: str = "zh-CN"):
+        p = self._ensure_panel()
+        p.render_loading(x, y, src_hint, target)
+        self.panel_rect = p.rect
+
+    def show_result(self, x: int, y: int, result: dict, original: str):
+        p = self._ensure_panel()
+        p.render_result(x, y, result, original)
+        self.panel_rect = p.rect
+
+    def show_error(self, x: int, y: int, msg: str):
+        p = self._ensure_panel()
+        p.render_error(x, y, msg)
+        self.panel_rect = p.rect
+
+    def hide_panel(self):
+        self.panel_rect = None
+        if self._panel is not None:
+            try:
+                self._panel.hide()
+            except Exception:
+                pass
+        self._panel = None
+
+    def panel_visible(self) -> bool:
+        return self._panel is not None
+
+    def _ensure_panel(self):
+        if self._panel is None:
+            self._panel = _Panel(self)
+        return self._panel
+
+    # ------------------------------------------------------------ 提示条
+    def toast(self, text: str, ms: int = 1800, color: str = None):
+        self._kill_toast()
+        x, y = sys_win.cursor_pos()
+        l, t, r, b = sys_win.work_area(x, y)
+
+        win = tk.Toplevel(self.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        self._prepare_noactivate(win)
+        win.configure(bg=T.SURFACE)
+        lbl = tk.Label(win, text=text, bg=T.SURFACE, fg=color or T.TEXT,
+                       font=self.font(12.5), padx=self.px(18), pady=self.px(11))
+        lbl.pack(fill="both", expand=True)
+        win.update_idletasks()
+        w = max(self.px(260), win.winfo_reqwidth())
+        h = win.winfo_reqheight()
+        wx = (l + r) // 2 - w // 2
+        wy = b - h - self.px(64)
+        win.geometry(f"{w}x{h}+{wx}+{wy}")
+        hwnd = self._noactivate(win)
+        if hwnd:
+            sys_win.set_region_round(hwnd, w, h, self.px(12))
+        try:
+            win.attributes("-alpha", 0.0)
+        except Exception:
+            pass
+        self._fade(win, 0.0, 0.97, steps=6)
+        self._toast = win
+        self._toast_job = self.root.after(
+            ms, lambda: self._fade(win, 0.97, 0.0, steps=8, destroy=self._clear_toast))
+
+    def _clear_toast(self):
+        if self._toast is not None:
+            try:
+                self._toast.destroy()
+            except Exception:
+                pass
+        self._toast = None
+        self._toast_job = None
+
+    def _kill_toast(self):
+        if self._toast_job:
+            try:
+                self.root.after_cancel(self._toast_job)
+            except Exception:
+                pass
+            self._toast_job = None
+        self._clear_toast()
+
+    def _fade(self, win, a0, a1, steps=6, destroy=None):
+        if not win.winfo_exists():
+            return
+
+        def step(i):
+            if not win.winfo_exists():
+                return
+            a = a0 + (a1 - a0) * (i / max(1, steps))
+            try:
+                win.attributes("-alpha", max(0.0, min(1.0, a)))
+            except Exception:
+                pass
+            if i < steps:
+                self.root.after(14, lambda: step(i + 1))
+            elif destroy:
+                destroy()
+
+        step(0)
+
+
+# ------------------------------------------------------------------ 面板
+class _Panel:
+    """翻译结果面板。"""
+
+    MAX_LINES = 16
+
+    def __init__(self, ov: Overlay):
+        self.o = ov
+        self.rect = None
+        self._spinner_job = None
+        self._spin = 0
+        self._drag = None
+        self._full_text = ""
+
+        self.width = ov.px(ov.cfg.get("panel_width", 460))
+        self.pad = ov.px(18)
+
+        win = tk.Toplevel(ov.root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        ov._prepare_noactivate(win)
+        win.configure(bg=T.BG)
+        self.win = win
+
+        self.shell = tk.Frame(win, bg=T.BG, highlightthickness=1,
+                              highlightbackground=T.HAIR, bd=0)
+        self.shell.pack(fill="both", expand=True)
+
+        self.body = tk.Frame(self.shell, bg=T.BG)
+        self.body.pack(fill="both", expand=True, padx=self.pad, pady=ov.px(14))
+
+        # 头部：语言对 + 复制 + 关闭
+        self.head = tk.Frame(self.body, bg=T.BG)
+        self.head.pack(fill="x")
+        self.meta = tk.Label(self.head, text="", bg=T.BG, fg=T.FAINT,
+                             font=ov.font(F_META), anchor="w")
+        self.meta.pack(side="left")
+        self.close_btn = self._btn(self.head, "✕", self.o.hide_panel)
+        self.close_btn.pack(side="right")
+        self.copy_btn = self._btn(self.head, "复制", self._copy)
+        self.copy_btn.pack(side="right", padx=(0, ov.px(4)))
+
+        # 译文（主）
+        self.trans = tk.Label(self.body, text="", bg=T.BG, fg=T.TEXT, anchor="w",
+                              justify="left", font=ov.font(F_TRANS))
+        self.trans.pack(fill="x", pady=(ov.px(8), 0))
+
+        # 原文（小字、灰）
+        self.orig = tk.Label(self.body, text="", bg=T.BG, fg=T.DIM, anchor="w",
+                             justify="left", font=ov.font(F_ORIG))
+
+        # 底部：左边是这次的信息，右边是今天的累计用量
+        self.foot = tk.Frame(self.body, bg=T.BG)
+        self.foot_l = tk.Label(self.foot, text="", bg=T.BG, fg=T.FAINT,
+                               font=ov.font(F_FOOT), anchor="w")
+        self.foot_l.pack(side="left")
+        self.foot_r = tk.Label(self.foot, text="", bg=T.BG, fg=T.FAINT,
+                               font=ov.font(F_FOOT), anchor="e")
+        self.foot_r.pack(side="right")
+
+        for w in (self.head, self.meta):
+            w.bind("<ButtonPress-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+
+        self.orig.pack_forget()
+        self.foot.pack_forget()
+
+    # -- 小组件 ----------------------------------------------------
+    def _btn(self, parent, text, cmd):
+        b = tk.Label(parent, text=text, bg=T.BG, fg=T.FAINT,
+                     font=self.o.font(F_META), padx=self.o.px(8), pady=self.o.px(2),
+                     cursor="hand2")
+        b.bind("<Button-1>", lambda e: cmd())
+        b.bind("<Enter>", lambda e: b.configure(fg=T.TEXT, bg=T.BG_SOFT))
+        b.bind("<Leave>", lambda e: b.configure(fg=T.FAINT, bg=T.BG))
+        return b
+
+    def _start_drag(self, e):
+        self._drag = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
+
+    def _do_drag(self, e):
+        if not self._drag:
+            return
+        x0, y0, wx, wy = self._drag
+        nx, ny = wx + e.x_root - x0, wy + e.y_root - y0
+        self.win.geometry(f"+{nx}+{ny}")
+        w, h = self.win.winfo_width(), self.win.winfo_height()
+        self.rect = (nx, ny, nx + w, ny + h)
+
+    def _show_orig(self, on: bool):
+        if on:
+            self.orig.pack(fill="x", pady=(self.o.px(8), 0))
+        else:
+            self.orig.pack_forget()
+
+    def _show_foot(self, on: bool):
+        if on:
+            self.foot.pack(fill="x", pady=(self.o.px(11), 0))
+        else:
+            self.foot.pack_forget()
+
+    # -- 内容 ------------------------------------------------------
+    def _set_trans(self, text: str, keep_full: bool = True) -> bool:
+        avail = self.width - 2 * self.pad - 2
+        lines, cut = wrap_text(text, self.o.tkfont(F_TRANS), avail, self.MAX_LINES)
+        self.trans.configure(text="\n".join(lines), fg=T.TEXT)
+        if keep_full:
+            self._full_text = text
+        return cut
+
+    def _set_orig(self, text: str):
+        avail = self.width - 2 * self.pad - 2
+        lines, _ = wrap_text(text, self.o.tkfont(F_ORIG), avail, 3)
+        self.orig.configure(text="\n".join(lines))
+
+    def _stop_spin(self):
+        if self._spinner_job:
+            try:
+                self.o.root.after_cancel(self._spinner_job)
+            except Exception:
+                pass
+            self._spinner_job = None
+
+    def _spin_tick(self, base: str):
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+        if self.win is None or not self.win.winfo_exists():
+            return
+        self.meta.configure(text=f"{frames[self._spin % len(frames)]} {base}")
+        self._spin += 1
+        self._spinner_job = self.o.root.after(90, lambda: self._spin_tick(base))
+
+    def render_loading(self, x, y, src_hint, target):
+        from translate import LANG_NAME
+        self._stop_spin()
+        self._full_text = ""
+        self.trans.configure(text="正在翻译…", fg=T.DIM)
+        self._show_orig(False)
+        self._show_foot(False)
+        self.copy_btn.configure(state="disabled")
+        pair = f"{LANG_NAME.get(src_hint or '', src_hint or '自动识别')} → {LANG_NAME.get(target, target)}"
+        self.meta.configure(text=pair)
+        self._spin_tick(pair)
+        self._settle(x, y)
+
+    def render_result(self, x, y, result: dict, original: str):
+        from translate import LANG_NAME
+        self._stop_spin()
+        src = result.get("src") or ""
+        src_show = LANG_NAME.get(src, (src or "自动").upper())
+        tgt = LANG_NAME.get(result.get("target", "zh-CN"), result.get("target", ""))
+        engine = {"google": "Google", "llm": "AI", "mymemory": "MyMemory"}.get(
+            result.get("provider", ""), result.get("provider", ""))
+
+        self.meta.configure(text=f"{src_show} → {tgt}")
+        body = (result.get("text") or "").strip() or "（空）"
+        cut = self._set_trans(body)
+
+        o = " ".join((original or "").split())
+        self._set_orig(o)
+        self._show_orig(True)
+
+        # 底栏：引擎 · token 用量 · 耗时
+        if engine == "AI":
+            model = ((self.o.cfg.get("llm") or {}).get("model") or "AI").lower()
+            engine = "DeepSeek" if "deepseek" in model else model
+        bits = [engine]
+        usage = result.get("usage") or {}
+        tok = usage.get("total")
+        if tok:
+            bits.append(f"{int(tok):,} tokens")
+        ms = result.get("elapsed")
+        if isinstance(ms, (int, float)):
+            bits.append(f"{ms:.2f}s")
+        if cut:
+            bits.append("已省略")
+        if result.get("truncated"):
+            bits.append("原文过长")
+        self.foot_l.configure(text=" · ".join(bits) + "   Esc 关闭")
+        today = result.get("today")
+        self.foot_r.configure(text=f"今日 {int(today):,}" if today else "")
+        self._show_foot(True)
+        self.copy_btn.configure(state="normal", text="复制", fg=T.FAINT)
+        self._settle(x, y)
+
+    def render_error(self, x, y, msg: str):
+        self._stop_spin()
+        self.meta.configure(text="出错了")
+        self._full_text = ""
+        self._set_trans(msg, keep_full=False)
+        self.trans.configure(fg=T.DANGER)
+        self._show_orig(False)
+        self.foot_l.configure(text="Esc 关闭")
+        self.foot_r.configure(text="")
+        self._show_foot(True)
+        self.copy_btn.configure(state="disabled")
+        self._settle(x, y)
+
+    def _copy(self):
+        try:
+            text = self._full_text.strip()
+            if not text:
+                return
+            sys_win.set_clipboard_text(text)
+            self.copy_btn.configure(text="已复制", fg=T.ACCENT)
+            self.o.root.after(
+                1200, lambda: self.copy_btn.configure(text="复制", fg=T.FAINT)
+                if self.win is not None and self.win.winfo_exists() else None)
+        except Exception:
+            pass
+
+    # -- 布局与位置 ------------------------------------------------
+    def _settle(self, x, y):
+        win = self.win
+        w = self.width
+        win.update_idletasks()
+        h = self.shell.winfo_reqheight()
+
+        l, t, r, b = sys_win.work_area(x, y)
+        gap = self.o.px(6)
+        px = x + self.o.px(6)
+        py = y + gap
+        if px + w > r - self.o.px(8):
+            px = r - w - self.o.px(8)
+        if py + h > b - self.o.px(8):
+            py = y - h - gap - self.o.px(10)
+        px = max(l + self.o.px(8), px)
+        py = max(t + self.o.px(8), py)
+
+        win.geometry(f"{w}x{h}+{int(px)}+{int(py)}")
+        win.update_idletasks()
+        hwnd = _hwnd(win)
+        if hwnd:
+            sys_win.make_noactivate(hwnd)
+            sys_win.set_region_round(hwnd, w, h, self.o.px(14))
+        self.rect = (int(px), int(py), int(px) + w, int(py) + h)
+        try:
+            alpha = float(win.attributes("-alpha"))
+        except Exception:
+            alpha = 0.0
+        if alpha < 0.9:
+            try:
+                win.attributes("-alpha", 0.0)
+            except Exception:
+                pass
+            self.o._fade(win, 0.0, 0.98, steps=5)
+
+    def hide(self):
+        self._stop_spin()
+        if self.win is not None:
+            try:
+                self.win.destroy()
+            except Exception:
+                pass
+        self.win = None
+
+
+# ------------------------------------------------------------------ 设置窗口
+VERSION = "1.2"
+
+
+def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
+    """正常窗口（可获取焦点、能输入 Key）。"""
+    s = ov.px
+    W = s(560)
+
+    win = tk.Toplevel(root)
+    win.title("划词译 · 设置")
+    win.configure(bg=T.BG)
+    win.resizable(False, False)
+    win.attributes("-topmost", True)
+    ov.apply_icon(win)
+
+    pad = tk.Frame(win, bg=T.BG, padx=s(30), pady=s(26))
+    pad.pack(fill="both", expand=True)
+
+    # ---------------- 头部
+    head = tk.Frame(pad, bg=T.BG)
+    head.pack(fill="x")
+    try:
+        img = tk.PhotoImage(file=ov.logo_path)
+        logo = tk.Label(head, image=img, bg=T.BG, bd=0)
+        logo.image = img
+        logo.pack(side="left", padx=(0, s(16)))
+    except Exception:
+        pass
+
+    titles = tk.Frame(head, bg=T.BG)
+    titles.pack(side="left", anchor="w")
+    tk.Label(titles, text="划词译", bg=T.BG, fg=T.TEXT,
+             font=ov.font(23, bold=True)).pack(anchor="w")
+    tk.Label(titles, text="选中文字 → 点小气泡，或按 Ctrl+Shift+T",
+             bg=T.BG, fg=T.FAINT, font=ov.font(11.5)).pack(anchor="w", pady=(s(4), 0))
+
+    def hr(pady=18):
+        tk.Frame(pad, bg=T.HAIR, height=1).pack(fill="x", pady=(s(pady), s(pady)))
+
+    def section(title):
+        tk.Label(pad, text=title, bg=T.BG, fg=T.DIM,
+                 font=ov.font(12)).pack(anchor="w", pady=(s(16), s(10)))
+        holder = tk.Frame(pad, bg=T.BG)
+        holder.pack(fill="x")
+        return holder
+
+    state = {"provider": cfg.get("provider", "google"),
+             "target": cfg.get("target", "zh-CN"),
+             "bubble": bool(cfg.get("bubble", True)),
+             "auto_swap": bool(cfg.get("auto_swap", True))}
+
+    def segmented(parent, options, current, on_pick):
+        bar = tk.Frame(parent, bg=T.BG)
+        bar.pack(fill="x")
+        chips = {}
+
+        def pick(key):
+            for k, c in chips.items():
+                c.set("on" if k == key else "normal")
+            on_pick(key)
+
+        for key, label in options:
+            c = ImageChip(bar, T.BG, label,
+                          {"normal": (None, T.DIM),
+                           "hover": (T.SURFACE, T.TEXT),
+                           "on": (T.SELECT, T.TEXT)},
+                          px=13, pad_x=15, height=36, radius=10,
+                          on_click=lambda k=key: pick(k))
+            c.widget.pack(side="left", padx=(0, s(8)))
+            chips[key] = c
+        pick(current)
+
+    row = section("翻译引擎")
+    segmented(row, [("google", "Google（免密钥）"), ("llm", "AI / DeepSeek"),
+                    ("mymemory", "MyMemory")],
+              state["provider"], lambda k: state.update(provider=k))
+
+    row = section("译成")
+    segmented(row, [("zh-CN", "简体中文"), ("en", "English"),
+                    ("ja", "日本語"), ("ko", "한국어")],
+              state["target"], lambda k: state.update(target=k))
+
+    row = section("行为")
+
+    def toggle(text, key):
+        line = tk.Frame(row, bg=T.BG)
+        line.pack(fill="x", pady=(s(7), 0))
+        lbl = tk.Label(line, text=text, bg=T.BG, fg=T.DIM, font=ov.font(13))
+        lbl.pack(side="left")
+        btn = tk.Label(line, bd=0, bg=T.BG, cursor="hand2")
+        btn.pack(side="right")
+        cache = {}
+
+        def render():
+            on = state[key]
+            txt = "开" if on else "关"
+            fill, fg = (T.SELECT, T.TEXT) if on else (T.SURFACE, T.FAINT)
+            img = cache.get(txt)
+            if img is None:
+                img = tk.PhotoImage(data=_chip_png(txt, 11.5, fill, fg, 9, 13, 28))
+                cache[txt] = img
+            btn.configure(image=img)
+            btn.image = img
+
+        def flip(_=None):
+            state[key] = not state[key]
+            render()
+
+        btn.bind("<Button-1>", flip)
+        lbl.bind("<Button-1>", flip)
+        render()
+
+    toggle("划词后显示小气泡", "bubble")
+    toggle("选中中文自动翻成英文", "auto_swap")
+
+    hr(16)
+
+    tk.Label(pad, text="AI 接口（选 AI / DeepSeek 时生效；OpenAI 兼容格式都行）",
+             bg=T.BG, fg=T.DIM, font=ov.font(12)).pack(anchor="w", pady=(0, s(4)))
+
+    llm = cfg.get("llm", {})
+
+    def entry(label, value, show=None):
+        tk.Label(pad, text=label, bg=T.BG, fg=T.FAINT,
+                 font=ov.font(11)).pack(anchor="w", pady=(s(11), s(5)))
+        e = tk.Entry(pad, bg=T.SURFACE, fg=T.TEXT, insertbackground=T.TEXT,
+                     relief="flat", bd=0, highlightthickness=1,
+                     highlightbackground=T.HAIR, highlightcolor=T.ACCENT,
+                     font=ov.font(13), show=show or "")
+        e.insert(0, value or "")
+        e.pack(fill="x", ipady=s(7))
+        return e
+
+    e_key = entry("API Key", llm.get("api_key", ""), show="•")
+    e_base = entry("接口地址", llm.get("base_url", "https://api.deepseek.com"))
+    e_model = entry("模型", llm.get("model", "deepseek-chat"))
+
+    # ---------------- 底部
+    hr(18)
+    bar = tk.Frame(pad, bg=T.BG)
+    bar.pack(fill="x")
+
+    def save():
+        cfg["provider"] = state["provider"]
+        cfg["target"] = state["target"]
+        cfg["bubble"] = state["bubble"]
+        cfg["auto_swap"] = state["auto_swap"]
+        cfg["llm"] = {"api_key": e_key.get().strip(),
+                      "base_url": e_base.get().strip() or "https://api.deepseek.com",
+                      "model": e_model.get().strip() or "deepseek-chat"}
+        on_saved(cfg)
+        win.destroy()
+
+    save_chip = ImageChip(bar, T.BG, "保存",
+                          {"normal": (T.ACCENT, (255, 255, 255, 255)),
+                           "hover": (T.ACCENT_HI, (255, 255, 255, 255))},
+                          px=13.5, pad_x=28, height=40, radius=11, bold=True,
+                          on_click=save)
+    save_chip.widget.pack(side="right")
+
+    cancel = tk.Label(bar, text="关闭", bg=T.BG, fg=T.DIM, font=ov.font(12),
+                      padx=s(18), pady=s(11), cursor="hand2")
+    cancel.pack(side="right", padx=(0, s(10)))
+    cancel.bind("<Button-1>", lambda e: win.destroy())
+
+    if on_quit is not None:
+        q = tk.Label(bar, text="退出程序", bg=T.BG, fg=T.FAINT, font=ov.font(11.5),
+                     pady=s(11), cursor="hand2")
+        q.pack(side="left")
+        q.bind("<Button-1>", lambda e: on_quit())
+        q.bind("<Enter>", lambda e: q.configure(fg=T.DANGER))
+        q.bind("<Leave>", lambda e: q.configure(fg=T.FAINT))
+
+    # ---------------- 尺寸与位置
+    win.geometry(f"{W}x{s(900)}")
+    win.update_idletasks()
+    H = pad.winfo_reqheight()
+    l, t, r, b = sys_win.work_area()
+    x = (l + r) // 2 - W // 2
+    y = max(t + s(30), (t + b) // 2 - H // 2)
+    win.geometry(f"{W}x{H}+{x}+{y}")
+    win.update_idletasks()
+
+    try:
+        import ctypes
+        hwnd = _hwnd(win)
+        if hwnd:
+            v = ctypes.c_int(1)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(v),
+                                                       ctypes.sizeof(v))
+    except Exception:
+        pass
+
+    win.bind("<Escape>", lambda e: win.destroy())
+    win.lift()
+    win.focus_force()
+    return win

@@ -1,0 +1,17 @@
+{
+  "provider": "google",
+  "target": "zh-CN",
+  "auto_swap": true,
+  "bubble": true,
+  "bubble_style": "pill_light",
+  "bubble_need_ibeam": true,
+  "restore_clipboard": true,
+  "tray": false,
+  "panel_width": 460,
+  "hotkey": "ctrl+shift+t",
+  "llm": {
+    "api_key": "",
+    "base_url": "https://api.deepseek.com",
+    "model": "deepseek-chat"
+  }
+}

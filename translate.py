@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""翻译引擎。三条路，可切换、可自动兜底：
+
+  1. google  —— 免 Key，直接调 Google 翻译网页接口（当前网络下 0.5~1s 返回）
+  2. llm     —— 任意 OpenAI 兼容接口（默认指向 DeepSeek），质量最好，需要 API Key
+  3. mymemory —— 免 Key 公共接口，作为最后兜底
+
+另外负责：语言判断、中文→英文自动互换、长文本分块、单词/短语走"词典式"提示词。
+"""
+from __future__ import annotations
+
+import json
+import re
+
+import requests
+
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+
+LANG_NAME = {
+    "auto": "自动识别",
+    "zh": "中文",
+    "zh-CN": "简体中文",
+    "zh-TW": "繁體中文",
+    "en": "English",
+    "ja": "日本語",
+    "ko": "한국어",
+    "fr": "Français",
+    "de": "Deutsch",
+    "es": "Español",
+    "ru": "Русский",
+}
+
+GOOGLE_LANG = {"zh-CN": "zh-CN", "zh-TW": "zh-TW", "en": "en", "ja": "ja",
+               "ko": "ko", "fr": "fr", "de": "de", "es": "es", "ru": "ru"}
+
+_CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+_HAS_SPACE_OR_PUNCT = re.compile(r"[,.!?;:，。！？；：\s]")
+
+
+class TranslateError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 语言判断
+def cjk_ratio(text: str) -> float:
+    if not text:
+        return 0.0
+    letters = [c for c in text if not c.isspace()]
+    if not letters:
+        return 0.0
+    return len(_CJK.findall(text)) / len(letters)
+
+
+def is_word_like(text: str) -> bool:
+    """一个词或极短短语（没有句读），适合词典式解释。"""
+    t = text.strip()
+    return 0 < len(t) <= 24 and not _HAS_SPACE_OR_PUNCT.search(t)
+
+
+def pick_targets(text: str, cfg: dict):
+    """返回 (src_hint, target)。中文原文且开启互换时，自动翻成英文。"""
+    target = cfg.get("target", "zh-CN")
+    if cfg.get("auto_swap", True) and target.startswith("zh") and cjk_ratio(text) > 0.5:
+        return "zh", "en"
+    return "auto", target
+
+
+# ---------------------------------------------------------------- Google（免 Key）
+def _chunks(text: str, size: int = 3600):
+    text = text.strip()
+    while len(text) > size:
+        cut = max(text.rfind("。", 0, size), text.rfind(". ", 0, size),
+                  text.rfind("\n", 0, size), text.rfind(" ", 0, size))
+        cut = cut + 1 if cut > size * 0.5 else size
+        yield text[:cut]
+        text = text[cut:]
+    if text:
+        yield text
+
+
+def google(text: str, tl: str, timeout: float = 8.0):
+    """返回 (译文, 识别到的源语言)。"""
+    url = "https://translate.googleapis.com/translate_a/single"
+    params = {"client": "gtx", "sl": "auto", "tl": GOOGLE_LANG.get(tl, tl), "dt": "t"}
+    headers = {"User-Agent": UA}
+    out, detected = [], None
+    for piece in _chunks(text):
+        try:
+            if len(piece) < 1500:
+                r = requests.get(url, params={**params, "q": piece},
+                                 headers=headers, timeout=timeout)
+            else:
+                r = requests.post(url, params=params, data={"q": piece},
+                                  headers=headers, timeout=timeout)
+            r.raise_for_status()
+            data = r.json()
+        except Exception as e:
+            raise TranslateError(f"Google 接口失败：{type(e).__name__}") from e
+        try:
+            segs = data[0] or []
+            out.append("".join(s[0] for s in segs if s and s[0]))
+            detected = detected or (data[2] if len(data) > 2 else None)
+        except Exception as e:
+            raise TranslateError("Google 返回格式异常") from e
+    return "".join(out).strip(), detected
+
+
+# ---------------------------------------------------------------- MyMemory（免 Key 兜底）
+def mymemory(text: str, tl: str, timeout: float = 8.0):
+    src = "zh-CN" if cjk_ratio(text) > 0.5 else "en"
+    url = "https://api.mymemory.translated.net/get"
+    out = []
+    for piece in _chunks(text, 480):
+        try:
+            r = requests.get(url, params={"q": piece, "langpair": f"{src}|{GOOGLE_LANG.get(tl, tl)}"},
+                             headers={"User-Agent": UA}, timeout=timeout)
+            d = r.json()
+            out.append((d.get("responseData") or {}).get("translatedText", ""))
+        except Exception as e:
+            raise TranslateError(f"MyMemory 失败：{type(e).__name__}") from e
+    return " ".join(x for x in out if x).strip(), src
+
+
+# ---------------------------------------------------------------- LLM（DeepSeek / 任意兼容接口）
+SYS_SENTENCE = (
+    "你是专业翻译。把用户给的原文翻译成{target}。"
+    "只输出译文本身：不要解释、不要加引号、不要复述原文、不要加前缀。"
+    "保留原文换行与标点风格，专有名词用通行译法，代码/变量名/数学符号保持原样。"
+)
+SYS_WORD = (
+    "用户在阅读时划选了一个词或短语。请给出紧凑的词典式解释，用{target}输出："
+    "若有音标就给出音标；给出词性；2-3 条简明释义；如有常见搭配或一个例句就加一行。"
+    "只输出这些，不要寒暄，不要标题。"
+)
+
+
+def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0):
+    p = cfg.get("llm") or {}
+    key = (p.get("api_key") or "").strip()
+    if not key:
+        raise TranslateError("未配置 API Key")
+    base = (p.get("base_url") or "https://api.deepseek.com").rstrip("/")
+    url = base + "/chat/completions"
+    target_name = LANG_NAME.get(tl, tl)
+    sys_prompt = (SYS_WORD if is_word_like(text) else SYS_SENTENCE).format(target=target_name)
+    body = {
+        "model": p.get("model") or "deepseek-chat",
+        "messages": [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": text},
+        ],
+        "temperature": 0.2,
+        "stream": False,
+    }
+    try:
+        r = requests.post(url, json=body, timeout=timeout,
+                          headers={"Authorization": f"Bearer {key}",
+                                   "Content-Type": "application/json"})
+    except Exception as e:
+        raise TranslateError(f"LLM 接口连不上：{type(e).__name__}") from e
+    if r.status_code != 200:
+        raise TranslateError(f"LLM 返回 {r.status_code}：{r.text[:120]}")
+    try:
+        data = r.json()
+        content = data["choices"][0]["message"]["content"]
+    except Exception:
+        raise TranslateError("LLM 返回格式异常")
+    usage = data.get("usage") or {}
+    return content.strip(), "auto", {
+        "prompt": usage.get("prompt_tokens"),
+        "completion": usage.get("completion_tokens"),
+        "total": usage.get("total_tokens"),
+    }
+
+
+# ---------------------------------------------------------------- 统一入口
+def translate(text: str, cfg: dict) -> dict:
+    """返回 {ok, text, provider, src, target, error}。"""
+    text = (text or "").strip()
+    if not text:
+        return {"ok": False, "error": "没有文字可翻译"}
+    limited = text[:6000]
+
+    src_hint, target = pick_targets(limited, cfg)
+    provider = (cfg.get("provider") or "google").lower()
+
+    chain = []
+    if provider == "llm":
+        chain = ["llm", "google", "mymemory"]
+    elif provider == "mymemory":
+        chain = ["mymemory", "google"]
+    else:
+        chain = ["google", "mymemory"]
+
+    if len(limited) > 6000:
+        pass  # 保持简单：超长文本截断，由调用方提示
+
+    last = ""
+    for name in chain:
+        try:
+            usage = None
+            if name == "llm":
+                out, det, usage = llm(limited, target, cfg)
+            elif name == "google":
+                out, det = google(limited, target)
+            else:
+                out, det = mymemory(limited, target)
+            if not out:
+                last = f"{name} 返回空结果"
+                continue
+            res = {"ok": True, "text": out, "provider": name,
+                   "src": (det or src_hint), "target": target,
+                   "truncated": len(text) > 6000}
+            if usage:
+                res["usage"] = usage
+            return res
+        except Exception as e:
+            last = str(e) or type(e).__name__
+            continue
+    return {"ok": False, "error": last or "翻译失败", "target": target}
