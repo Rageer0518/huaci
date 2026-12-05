@@ -284,7 +284,7 @@ def c7_install():
     title(d, "20 MB\n解压就能用", 170)
 
     steps = [
-        ("下载 zip", "GitHub Releases 里那一个"),
+        ("下载 zip", "项目主页的 Release 里"),
         ("解压到任意位置", "不需要管理员权限"),
         ("双击 启动划词译.vbs", "没有黑框，后台常驻"),
     ]
@@ -315,14 +315,15 @@ def c8_cta():
 
     block(d, (M, 360), "开源的，\n随便改。", font(BOLD, 96), TEXT, W - M * 2, 1.3)
 
-    d.text((M, 640), "MIT 协议 · 代码全在 GitHub", font=font(REG, 36), fill=DIM)
+    d.text((M, 640), "MIT 协议 · 代码全部开源", font=font(REG, 36), fill=DIM)
 
-    d.rounded_rectangle([M, 760, W - M, 900], radius=24, fill=mix((255, 255, 255), 0.08),
+    # 小红书不允许站外网址（会被判引流限流），这里只做搜索引导
+    d.rounded_rectangle([M, 750, W - M, 920], radius=24, fill=mix((255, 255, 255), 0.08),
                         outline=mix((255, 255, 255), 0.14))
-    d.text((M + 40, 790), "github.com/Rageer0518/huaci", font=font(REG, 40), fill=TEXT)
-    d.text((M + 40, 846), "Release 页有免安装版", font=font(REG, 28), fill=FAINT)
+    d.text((M + 40, 780), "搜索  huaci", font=font(BOLD, 46), fill=TEXT)
+    d.text((M + 40, 850), "项目地址放在我的主页简介里", font=font(REG, 28), fill=FAINT)
 
-    block(d, (M, 980), "用着有问题、或者想加什么功能，\n去 GitHub 提 issue，我改得快。",
+    block(d, (M, 980), "用着有问题、或者想加什么功能，\n去项目主页提 issue，我改得快。",
           font(REG, 34), DIM, W - M * 2, 1.6)
 
     d.text((M, H - M - 40), "划词译 · huaci", font=font(REG, 28), fill=(90, 90, 96))
