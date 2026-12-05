@@ -147,6 +147,7 @@ python tools/e2e.py            # 真机联调：拖选→气泡→点击→面�
 python tools/make_screenshots.py   # 重新生成 README 截图
 python tools/make_icon.py      # 重新生成图标
 python tools/bubble_preview.py # 四种气泡造型对比图
+python tools/release.py 1.2.3 "修了什么"   # 一键发版：改版本号→打包→自检→提交→tag→Release
 ```
 
 调试日志：设 `HUACI_DEBUG=1` 后启动，事件写入 `huaci.log`。
