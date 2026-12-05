@@ -15,7 +15,14 @@ No browser extension, no injected hooks into apps, no Electron shell. It works i
   <img src="docs/screenshot-dark.png" width="404" alt="Bubble on a dark UI">
 </p>
 
-Windows 10 / 11 · Python 3.10+ · [MIT](LICENSE) · [中文](README.md)
+Windows 10 / 11 · [MIT](LICENSE) · [中文](README.md)
+
+## Download
+
+- **Portable build (recommended)** → [huaci-portable-v1.2.0-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.0/huaci-portable-v1.2.0-win64.zip)
+  Unzip and double-click `启动划词译.vbs`. **No Python installation required** (~20 MB)
+- **From source** → `pip install -r requirements.txt`, then double-click `启动.vbs`
+
 
 ---
 

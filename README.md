@@ -15,7 +15,14 @@
   <img src="docs/screenshot-dark.png" width="404" alt="深色界面上的气泡">
 </p>
 
-Windows 10 / 11 · Python 3.10+ · [MIT](LICENSE) · [English](README.en.md)
+Windows 10 / 11 · [MIT](LICENSE) · [English](README.en.md)
+
+## 下载
+
+- **免安装便携版（推荐）** → [huaci-portable-v1.2.0-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.2.0/huaci-portable-v1.2.0-win64.zip)
+  解压后双击 `启动划词译.vbs`，**不需要安装 Python**（约 20 MB）
+- **从源码运行** → `pip install -r requirements.txt`，然后双击 `启动.vbs`
+
 
 ---
 

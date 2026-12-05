@@ -18,7 +18,7 @@ DEFAULTS = {
     "bubble_need_ibeam": True,
     "tray": False,                 # 是否在任务栏通知区显示图标（默认不常驻）     # 只从文本光标处开始的拖拽才弹气泡（防止拖窗口误触）
     "restore_clipboard": True,     # 读完选区后还原你原来的剪贴板
-    "panel_width": 440,            # 面板宽度（96 DPI 下的像素，会按缩放自动放大）
+    "panel_width": 460,            # 面板宽度（96 DPI 下的像素，会按缩放自动放大）
     "hotkey": "ctrl+shift+t",
     "llm": {
         "api_key": "",

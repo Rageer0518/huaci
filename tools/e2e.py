@@ -75,12 +75,15 @@ def find_windows(exclude_pids):
 
 def main():
     os.makedirs(SHOT_DIR, exist_ok=True)
-    app = subprocess.Popen([sys.executable, os.path.join(HERE, "app.py")], cwd=HERE)
-    log("app pid", app.pid)
-    time.sleep(2.5)
-    if app.poll() is not None:
-        log("!! app 已退出，退出码", app.returncode)
-        return 1
+    attach = "--attach" in sys.argv       # 对着已经在跑的实例测（便携版验证用）
+    app = None
+    if not attach:
+        app = subprocess.Popen([sys.executable, os.path.join(HERE, "app.py")], cwd=HERE)
+        log("app pid", app.pid)
+        time.sleep(2.5)
+        if app.poll() is not None:
+            log("!! app 已退出，退出码", app.returncode)
+            return 1
 
     root = tk.Tk()
     root.title("e2e 测试目标")
@@ -194,6 +197,8 @@ def main():
             root.destroy()
         except Exception:
             pass
+        if app is None:
+            os._exit(1 if state.get("fail") else 0)
         try:
             app.terminate()
             app.wait(timeout=5)
