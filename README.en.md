@@ -43,7 +43,7 @@ This one is deliberately thin: a single job, implemented close to the OS.
 ## Quick start
 
 ```bash
-git clone https://github.com/<you>/huaci.git
+git clone https://github.com/Rageer0518/huaci.git
 cd huaci
 pip install -r requirements.txt
 copy config.example.json config.json

@@ -45,7 +45,7 @@ Windows 10 / 11 · Python 3.10+ · [MIT](LICENSE) · [English](README.en.md)
 需要 Windows 10/11 与 Python 3.10+：
 
 ```bash
-git clone https://github.com/<you>/huaci.git
+git clone https://github.com/Rageer0518/huaci.git
 cd huaci
 pip install -r requirements.txt
 copy config.example.json config.json
