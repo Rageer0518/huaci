@@ -35,6 +35,9 @@ GOOGLE_LANG = {"zh-CN": "zh-CN", "zh-TW": "zh-TW", "en": "en", "ja": "ja",
                "ko": "ko", "fr": "fr", "de": "de", "es": "es", "ru": "ru"}
 
 _CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+# 假名 / 谚文：用来把日语、韩语从"中文"里摘出来
+_KANA = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
+_HANGUL = re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]")
 _HAS_SPACE_OR_PUNCT = re.compile(r"[,.!?;:，。！？；：\s]")
 
 
@@ -58,12 +61,38 @@ def is_word_like(text: str) -> bool:
     return 0 < len(t) <= 24 and not _HAS_SPACE_OR_PUNCT.search(t)
 
 
+def script_of(text: str) -> str:
+    """粗判文字种类：ja / ko / zh / auto。
+
+    必须单独认日语和韩语——否则它们的汉字/谚文会被 cjk_ratio 当成中文，
+    触发"中文→英文"的自动互换，最后把日文音译成一串乱码。
+    """
+    t = (text or "").strip()
+    if not t:
+        return "auto"
+    letters = [c for c in t if not c.isspace()]
+    n = len(letters) or 1
+    hangul = len(_HANGUL.findall(t))
+    kana = len(_KANA.findall(t))
+    if hangul / n > 0.15:
+        return "ko"
+    if kana >= 2 and kana / n > 0.04:
+        return "ja"
+    if cjk_ratio(t) > 0.5:
+        return "zh"
+    return "auto"
+
+
 def pick_targets(text: str, cfg: dict):
-    """返回 (src_hint, target)。中文原文且开启互换时，自动翻成英文。"""
+    """返回 (src_hint, target)。只有"中文原文"才自动翻成英文。"""
     target = cfg.get("target", "zh-CN")
-    if cfg.get("auto_swap", True) and target.startswith("zh") and cjk_ratio(text) > 0.5:
-        return "zh", "en"
-    return "auto", target
+    if cfg.get("auto_swap", True) and target.startswith("zh"):
+        src = script_of(text)
+        if src == "zh":
+            return "zh", "en"
+        # 日语 / 韩语保持目标语言，不互换
+        return src, target
+    return script_of(text), target
 
 
 # ---------------------------------------------------------------- Google（免 Key）
@@ -108,7 +137,8 @@ def google(text: str, tl: str, timeout: float = 8.0):
 
 # ---------------------------------------------------------------- MyMemory（免 Key 兜底）
 def mymemory(text: str, tl: str, timeout: float = 8.0):
-    src = "zh-CN" if cjk_ratio(text) > 0.5 else "en"
+    _sc = script_of(text)
+    src = {"zh": "zh-CN", "ja": "ja", "ko": "ko"}.get(_sc, "en")
     url = "https://api.mymemory.translated.net/get"
     out = []
     for piece in _chunks(text, 480):
@@ -209,8 +239,9 @@ def translate(text: str, cfg: dict) -> dict:
             if not out:
                 last = f"{name} 返回空结果"
                 continue
+            src_show = det if (det and det != "auto") else (src_hint if src_hint != "auto" else script_of(limited))
             res = {"ok": True, "text": out, "provider": name,
-                   "src": (det or src_hint), "target": target,
+                   "src": src_show, "target": target,
                    "truncated": len(text) > 6000}
             if usage:
                 res["usage"] = usage
