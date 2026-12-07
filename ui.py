@@ -543,6 +543,7 @@ class Overlay:
         self.logo_path = os.path.join(here, "assets", "logo.png")
 
         self.on_bubble_click = None
+        self.on_swap = None          # 由主程序赋值：点击语言对时换向重翻
         self._bubble = None
         self._panel = None
         self._toast = None
@@ -743,6 +744,7 @@ class _Panel:
         self._spin = 0
         self._drag = None
         self._full_text = ""
+        self._last = None            # (x, y, 原文, 目标语言) 用于一键换向
 
         self.width = ov.px(ov.cfg.get("panel_width", 460))
         self.pad = ov.px(18)
@@ -771,6 +773,15 @@ class _Panel:
         self.meta = tk.Label(self.head, text="", bg=T.BG, fg=T.FAINT,
                              font=ov.font(F_META), anchor="w")
         self.meta.pack(side="left")
+        self._swap_imgs = {}
+        self.swap_hint = tk.Label(self.head, image=self._swap_img(T.FAINT), bg=T.BG,
+                                  cursor="hand2", padx=ov.px(7))
+        self.swap_hint.pack(side="left")
+        self.swap_hint.bind("<Button-1>", self._swap_direction)
+        self.swap_hint.bind("<Enter>", lambda e: self.swap_hint.configure(
+            image=self._swap_img(T.TEXT)))
+        self.swap_hint.bind("<Leave>", lambda e: self.swap_hint.configure(
+            image=self._swap_img(T.FAINT)))
 
         self.actions = ActionBar(self.head, ov, self.toggle_pin,
                                  self._copy, self.o.hide_panel)
@@ -827,6 +838,25 @@ class _Panel:
         b.bind("<Enter>", lambda e: b.configure(fg=T.TEXT, bg=T.BG_SOFT))
         b.bind("<Leave>", lambda e: b.configure(fg=T.FAINT, bg=T.BG))
         return b
+
+    def _swap_img(self, color):
+        if color not in self._swap_imgs:
+            icon = _icon_image("swap", _hex_rgb(color), int(round(13 * self.o.s)))
+            if icon is None:
+                return ""
+            buf = io.BytesIO()
+            icon.save(buf, "PNG")
+            self._swap_imgs[color] = tk.PhotoImage(
+                data=base64.b64encode(buf.getvalue()).decode())
+        return self._swap_imgs[color]
+
+    # -- 换向 ------------------------------------------------------
+    def _swap_direction(self, _e=None):
+        """点语言对：用反方向再翻一次（日语被当成中文时最有用）。"""
+        if not self._last or self.o.on_swap is None:
+            return
+        x, y, text, target = self._last
+        self.o.on_swap(x, y, text, target)
 
     # -- 钉住 / 复制 -----------------------------------------------
     def toggle_pin(self):
@@ -919,6 +949,7 @@ class _Panel:
         from translate import LANG_NAME
         self._stop_spin()
         self._full_text = ""
+        self._last = None            # (x, y, 原文, 目标语言) 用于一键换向
         self.bar.configure(bg=T.FAINT)
         self._set_trans("正在翻译…", keep_full=False)
         self.trans.configure(fg=T.DIM)
@@ -939,6 +970,7 @@ class _Panel:
         engine = {"google": "Google", "llm": "AI", "mymemory": "MyMemory"}.get(
             result.get("provider", ""), result.get("provider", ""))
 
+        self._last = (x, y, original, result.get("target", "zh-CN"))
         self.meta.configure(text=f"{src_show} → {tgt}")
         self.bar.configure(bg=T.ACCENT)
         body = (result.get("text") or "").strip() or "（空）"
@@ -975,6 +1007,7 @@ class _Panel:
         self.meta.configure(text="出错了")
         self.bar.configure(bg=T.DANGER)
         self._full_text = ""
+        self._last = None            # (x, y, 原文, 目标语言) 用于一键换向
         cut = self._set_trans(msg, keep_full=False)
         self.trans.configure(fg=T.DANGER)
         self._show_orig(False)

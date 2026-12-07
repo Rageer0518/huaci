@@ -87,6 +87,7 @@ class App:
         self.q: queue.Queue = queue.Queue()
         self.ov = ui.Overlay(self.root, self.cfg)
         self.ov.on_bubble_click = self.on_bubble_click
+        self.ov.on_swap = self.swap_direction
 
         self._busy = False
         self._last_drag = 0.0
@@ -263,6 +264,35 @@ class App:
         if not ui.point_in(self.ov.bubble_rect, *sys_win.cursor_pos()):
             self.ov.hide_bubble()
 
+    # ------------------------------------------------------------ 换向
+    def swap_direction(self, x: int, y: int, text: str, target: str):
+        """点面板上的语言对：反过来翻一次（关掉 auto_swap，避免又换回去）。"""
+        if self._busy or not text:
+            return
+        new_target = "zh-CN" if str(target).startswith("en") else "en"
+        cfg = dict(self.cfg)
+        cfg["target"] = new_target
+        cfg["auto_swap"] = False
+        self.ov.show_loading(x, y, "", new_target)
+        self._busy = True
+        threading.Thread(target=self._swap_work,
+                         args=(text, cfg, x, y), daemon=True).start()
+
+    def _swap_work(self, text, cfg, x, y):
+        try:
+            t0 = time.time()
+            res = translate.translate(text, cfg)
+            res["elapsed"] = time.time() - t0
+            tok = (res.get("usage") or {}).get("total")
+            if tok:
+                usage.add(int(tok))
+            res["today"] = usage.today()
+            self.q.put(("result", x, y, res, text))
+        except Exception as e:
+            self.q.put(("error", x, y, f"出错：{e}"))
+        finally:
+            self._busy = False
+
     # ------------------------------------------------------------ 截屏翻译
     def start_ocr(self):
         if self._capturing is not None or self._busy:
@@ -303,6 +333,8 @@ class App:
                 self.q.put(("error", x, y,
                             "没识别到文字\n框紧一点，或者等画面清晰了再截"))
                 return
+            log(f"翻译 {len(text)} 字 script={translate.script_of(text)} "
+                f"target={self.cfg.get('target')}")
             t0 = time.time()
             res = translate.translate(text, self.cfg)
             res["elapsed"] = time.time() - t0
