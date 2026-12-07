@@ -127,6 +127,15 @@ def build_portable(portable_dir: str, version: str) -> str:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, src), target)
 
+    # 打包前先自检，别把坏包发出去
+    log("跑自检…")
+    p = run([os.path.join(portable_dir, "python", "python.exe"), "app.py", "--selftest"],
+            cwd=portable_dir, check=False)
+    if "通过" not in (p.stdout or ""):
+        log((p.stdout or "")[-600:])
+        raise SystemExit("便携版自检没通过，已中止")
+
+    # 自检会生成 config.json 和 __pycache__，清理必须放在自检之后
     for junk in ("config.json", "usage.json", "huaci.log", "dbg.out"):
         try:
             os.remove(os.path.join(portable_dir, junk))
@@ -137,14 +146,6 @@ def build_portable(portable_dir: str, version: str) -> str:
             if d == "__pycache__":
                 shutil.rmtree(os.path.join(dirpath, d), ignore_errors=True)
                 dirnames.remove(d)
-
-    # 打包前先自检，别把坏包发出去
-    log("跑自检…")
-    p = run([os.path.join(portable_dir, "python", "python.exe"), "app.py", "--selftest"],
-            cwd=portable_dir, check=False)
-    if "通过" not in (p.stdout or ""):
-        log((p.stdout or "")[-600:])
-        raise SystemExit("便携版自检没通过，已中止")
 
     out = os.path.join(WORKSPACE, "build", f"huaci-portable-v{version}-win64.zip")
     n = 0
