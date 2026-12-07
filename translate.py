@@ -171,6 +171,12 @@ SYS_SENTENCE = (
     "只输出译文本身：不要解释、不要加引号、不要复述原文、不要加前缀。"
     "保留原文换行与标点风格，专有名词用通行译法，代码/变量名/数学符号保持原样。"
 )
+SYS_OCR = (
+    "以下文字由 OCR 从截图中识别，可能有个别字符识别错误（例如 R 认成 A、0 认成 O）。"
+    "请先结合上下文推断并纠正明显的识别错误，再翻译成{target}。"
+    "游戏名、作品名、品牌等专有名词使用通行中文译名。"
+    "只输出译文本身：不要解释、不要加引号、不要复述原文。"
+)
 SYS_AUTO = (
     "你是专业翻译。先判断原文的主要语言：如果是中文，翻译成英文；"
     "如果是其它语言（日语、韩语、英语等），翻译成简体中文。"
@@ -184,7 +190,8 @@ SYS_WORD = (
 )
 
 
-def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0, auto_dir: bool = False):
+def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0,
+        auto_dir: bool = False, from_ocr: bool = False):
     p = cfg.get("llm") or {}
     key = (p.get("api_key") or "").strip()
     if not key:
@@ -192,7 +199,9 @@ def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0, auto_dir: bool = F
     base = (p.get("base_url") or "https://api.deepseek.com").rstrip("/")
     url = base + "/chat/completions"
     target_name = LANG_NAME.get(tl, tl)
-    if auto_dir and not is_word_like(text):
+    if from_ocr and not is_word_like(text):
+        sys_prompt = SYS_OCR.format(target=target_name)
+    elif auto_dir and not is_word_like(text):
         # 让模型自己判方向：纯汉字的日文在字符层面和中文无法区分，本地方案做不到
         sys_prompt = SYS_AUTO
     else:
@@ -229,7 +238,7 @@ def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0, auto_dir: bool = F
 
 
 # ---------------------------------------------------------------- 统一入口
-def translate(text: str, cfg: dict) -> dict:
+def translate(text: str, cfg: dict, from_ocr: bool = False) -> dict:
     """返回 {ok, text, provider, src, target, error}。"""
     text = (text or "").strip()
     if not text:
@@ -258,7 +267,8 @@ def translate(text: str, cfg: dict) -> dict:
         try:
             usage = None
             if name == "llm":
-                out, det, usage = llm(limited, target, cfg, auto_dir=auto_dir)
+                out, det, usage = llm(limited, target, cfg, auto_dir=auto_dir,
+                                      from_ocr=from_ocr)
             elif name == "google":
                 out, det = google(limited, target)
                 # Google 会回报检测到的源语言：方向不对就补一次

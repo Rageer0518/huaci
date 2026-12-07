@@ -328,7 +328,7 @@ class App:
 
     def _ocr_work(self, path: str, x: int, y: int):
         try:
-            text = ocr.recognize(path)
+            text = ocr.recognize(path, engine=self.cfg.get("ocr_engine", "auto"))
             if not text.strip():
                 self.q.put(("error", x, y,
                             "没识别到文字\n框紧一点，或者等画面清晰了再截"))
@@ -336,7 +336,7 @@ class App:
             log(f"翻译 {len(text)} 字 script={translate.script_of(text)} "
                 f"target={self.cfg.get('target')}")
             t0 = time.time()
-            res = translate.translate(text, self.cfg)
+            res = translate.translate(text, self.cfg, from_ocr=True)
             res["elapsed"] = time.time() - t0
             tok = (res.get("usage") or {}).get("total")
             if tok:

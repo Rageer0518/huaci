@@ -52,15 +52,53 @@ def _upscale(path: str):
         return None
 
 
-def recognize(image_path: str, lang: str = "", timeout: float = 30.0) -> str:
+_RAPID = None
+_RAPID_TRIED = False
+
+
+def rapidocr_available() -> bool:
+    global _RAPID, _RAPID_TRIED
+    if _RAPID_TRIED:
+        return _RAPID is not None
+    _RAPID_TRIED = True
+    try:
+        from rapidocr_onnxruntime import RapidOCR  # noqa: F401
+        _RAPID = RapidOCR()
+    except Exception:
+        _RAPID = None
+    return _RAPID is not None
+
+
+def _rapidocr(image_path: str) -> str:
+    """RapidOCR（PP-OCRv4 的 ONNX 版）：离线、中英日韩都行，复杂排版更稳。"""
+    if not rapidocr_available():
+        return ""
+    try:
+        res, _ = _RAPID(image_path)
+        if not res:
+            return ""
+        return tidy("\n".join(r[1] for r in res if len(r) > 1 and r[1]))
+    except Exception:
+        return ""
+
+
+def recognize(image_path: str, lang: str = "", timeout: float = 30.0,
+              engine: str = "auto") -> str:
     """识别一张图片里的文字。失败抛 OcrError。"""
     if not os.path.exists(PS1):
         raise OcrError("缺少 tools/ocr.ps1")
     if not os.path.exists(image_path):
         raise OcrError("图片不存在")
 
-    # WinRT 的 GetFileFromPathAsync 不认正斜杠，统一换成反斜杠
     image_path = os.path.abspath(image_path)
+
+    # 装了 RapidOCR 就先用它（识别率更高）；没装或失败再走 Windows OCR
+    if engine in ("auto", "rapidocr"):
+        fast = _rapidocr(image_path)
+        if fast:
+            return fast
+        if engine == "rapidocr":
+            return ""
 
     # 小图先放大：Windows OCR 对字号很敏感，14px 的正文在 2 倍下识别率明显更高
     scaled = _upscale(image_path)
