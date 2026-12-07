@@ -332,9 +332,44 @@ def _icon_png_fallback(name, size, color, bg, filled=False, scale=1.0):
     return b64
 
 
-def _draw_glyph(img, ch, color, scale, cw, chh, font_path):
-    """把一个图标字形的中心画在 (cw, chh) 这个格子里。"""
-    d = ImageDraw.Draw(img)
+_ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "icons")
+_ICON_PNG_CACHE = {}
+
+
+def _icon_image(name, color, px):
+    """把 assets/icons 里的白色图标着色并缩放到 px。返回 RGBA 或 None。"""
+    path = os.path.join(_ICON_DIR, f"{name}.png")
+    if not os.path.exists(path):
+        return None
+    key = (name, px)
+    base = _ICON_PNG_CACHE.get(key)
+    if base is None:
+        try:
+            img = Image.open(path).convert("RGBA")
+        except Exception:
+            return None
+        img = img.resize((max(1, px), max(1, px)), Image.LANCZOS)
+        _ICON_PNG_CACHE[key] = img
+        base = img
+    solid = Image.new("RGBA", base.size, tuple(color) + (255,))
+    solid.putalpha(base.getchannel("A"))
+    return solid
+
+
+def _paste_icon(img, name, color, scale, cw, chh, x0=0):
+    """在 (cw, chh) 的格子里居中贴一个图标，再贴到 img 的 (x0, 0)。返回是否成功。"""
+    px = int(round(16 * scale * 4))          # 与外层 4 倍超采样一致
+    icon = _icon_image(name, color, px)
+    if icon is None:
+        return False
+    cell = Image.new("RGBA", (cw, chh), (0, 0, 0, 0))
+    cell.paste(icon, ((cw - icon.width) // 2, (chh - icon.height) // 2), icon)
+    img.alpha_composite(cell, (x0, 0))
+    return True
+
+
+def _draw_glyph_cell(img, ch, color, scale, cw, chh, font_path):
+    """字体兜底：把字形画进一个格子里。"""
     S = 4
     f = ImageFont.truetype(font_path, int(round(16 * scale * S)))
     cell = Image.new("RGBA", (cw, chh), (0, 0, 0, 0))
@@ -343,8 +378,7 @@ def _draw_glyph(img, ch, color, scale, cw, chh, font_path):
     gw, gh = b[2] - b[0], b[3] - b[1]
     gd.text(((cw - gw) / 2 - b[0], (chh - gh) / 2 - b[1]), ch, font=f,
             fill=tuple(color) + (255,))
-    cell = cell.filter(ImageFilter.MaxFilter(3))
-    img.alpha_composite(cell)
+    img.alpha_composite(cell.filter(ImageFilter.MaxFilter(3)))
 
 
 def _action_bar_png(pinned, done, hover, disabled, scale) -> str:
@@ -363,7 +397,7 @@ def _action_bar_png(pinned, done, hover, disabled, scale) -> str:
                         outline=(255, 255, 255, 16), width=max(1, S // 2))
 
     font_path = _icon_font()
-    names = ("pin_done" if pinned else "pin", "check" if done else "copy", "close")
+    names = ("pin", "check" if done else "copy", "x")
 
     for i, name in enumerate(names):
         x0 = i * cell
@@ -378,24 +412,22 @@ def _action_bar_png(pinned, done, hover, disabled, scale) -> str:
             d.rounded_rectangle([x0 + 2, 2, x0 + cell - 3, h - 3], radius=(h - 4) // 2,
                                 fill=(255, 255, 255, 26))
 
-        if name == "pin_done":
-            ch, color = _ICON_GLYPHS["pin_on"], T.ACCENT
-        elif name == "pin":
-            ch = _ICON_GLYPHS["pin"]
-            color = T.TEXT if hover == i else T.DIM
+        if name == "pin":
+            color = T.ACCENT if pinned else (T.TEXT if hover == i else T.DIM)
         elif name == "check":
-            ch, color = _ICON_GLYPHS["check"], T.ACCENT
+            color = T.ACCENT
         elif name == "copy":
-            ch = _ICON_GLYPHS["copy"]
             color = "#4A4A4E" if disabled else (T.TEXT if hover == i else T.DIM)
         else:
-            ch = _ICON_GLYPHS["close"]
             color = T.TEXT if hover == i else T.DIM
 
-        if ch and font_path:
-            sub = Image.new("RGBA", (cell, h), (0, 0, 0, 0))
-            _draw_glyph(sub, ch, _hex_rgb(color), scale, cell, h, font_path)
-            img.alpha_composite(sub, (x0, 0))
+        # 优先用 Lucide 的 PNG；没有就用系统图标字体兜底
+        if not _paste_icon(img, name, _hex_rgb(color), scale, cell, h, x0):
+            ch = _ICON_GLYPHS.get({"x": "close", "pin": "pin_on" if pinned else "pin"}.get(name, name))
+            if ch and font_path:
+                sub = Image.new("RGBA", (cell, h), (0, 0, 0, 0))
+                _draw_glyph_cell(sub, ch, _hex_rgb(color), scale, cell, h, font_path)
+                img.alpha_composite(sub, (x0, 0))
 
     out = img.resize((W // S, h // S), Image.LANCZOS)
     buf = io.BytesIO()
