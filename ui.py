@@ -16,7 +16,7 @@ import os
 import tkinter as tk
 from tkinter import font as tkfont
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 import bubble
 import sys_win
@@ -234,34 +234,52 @@ def _icon_font():
 
 
 def _icon_png(name: str, size: int, color, bg, filled: bool = False,
-              scale: float = 1.0) -> str:
-    """用 Windows 自带的图标字体渲染（Segoe Fluent Icons / MDL2 Assets）。"""
-    key = (name, size, tuple(color), tuple(bg), filled, round(scale, 2))
+              scale: float = 1.0, pill=None, box=None) -> str:
+    """系统图标字体的字形 → 图像；可选在外面套一个圆角"胶囊"当按钮容器。
+
+    pill: None / (r,g,b,a) —— 有值时画成按钮：胶囊底 + 居中图标。
+    box:  (w, h) 逻辑像素，按钮外框尺寸。
+    """
+    key = (name, size, tuple(color), tuple(bg), filled, round(scale, 2),
+           pill, box)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
 
     glyph = "pin_on" if (name == "pin" and filled) else name
     ch = _ICON_GLYPHS.get(glyph)
     font_path = _icon_font()
-
     if not ch or not font_path:
         return _icon_png_fallback(name, size, color, bg, filled, scale)
 
     S = 4
-    n = int(round(size * scale))
-    big = n * S
-    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    icon_px = int(round(size * scale))
+    if box:
+        bw, bh = int(round(box[0] * scale)), int(round(box[1] * scale))
+    else:
+        bw, bh = icon_px, icon_px
+    W, H = bw * S, bh * S
+
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
+    if pill:
+        r = int(round(bh * 0.5))      # 真正的胶囊
+        d.rounded_rectangle([0, 0, W - 1, H - 1], radius=r, fill=pill)
+
     try:
-        f = ImageFont.truetype(font_path, big)
-        b = d.textbbox((0, 0), ch, font=f)
-        w, h = b[2] - b[0], b[3] - b[1]
-        d.text(((big - w) / 2 - b[0], (big - h) / 2 - b[1]), ch, font=f,
-               fill=tuple(color) + (255,))
+        f = ImageFont.truetype(font_path, icon_px * S)
+        # 先把字形画到独立图层，加粗一点点再合成（16px 下 1px 笔画太飘）
+        glyph_img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        gd = ImageDraw.Draw(glyph_img)
+        b = gd.textbbox((0, 0), ch, font=f)
+        gw, gh = b[2] - b[0], b[3] - b[1]
+        gd.text(((W - gw) / 2 - b[0], (H - gh) / 2 - b[1]), ch, font=f,
+                fill=tuple(color) + (255,))
+        glyph_img = glyph_img.filter(ImageFilter.MaxFilter(3))
+        img = Image.alpha_composite(img, glyph_img)
     except Exception:
         return _icon_png_fallback(name, size, color, bg, filled, scale)
 
-    out = img.resize((n, n), Image.LANCZOS)
+    out = img.resize((bw, bh), Image.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, "PNG")
     b64 = base64.b64encode(buf.getvalue()).decode()
@@ -305,12 +323,145 @@ def _icon_png_fallback(name, size, color, bg, filled=False, scale=1.0):
         d.polygon(body, fill=c if filled else b, outline=c)
         d.line([n * 0.5, n * 0.52, n * 0.5, n * 0.90], fill=c, width=lw)
 
-    out = img.resize((int(round(size * scale)), int(round(size * scale))), Image.LANCZOS)
+    out = img.resize((int(round(size * scale)), int(round(size * scale))),
+                     Image.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, "PNG")
     b64 = base64.b64encode(buf.getvalue()).decode()
     _ICON_CACHE[key] = b64
     return b64
+
+
+def _draw_glyph(img, ch, color, scale, cw, chh, font_path):
+    """把一个图标字形的中心画在 (cw, chh) 这个格子里。"""
+    d = ImageDraw.Draw(img)
+    S = 4
+    f = ImageFont.truetype(font_path, int(round(16 * scale * S)))
+    cell = Image.new("RGBA", (cw, chh), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(cell)
+    b = gd.textbbox((0, 0), ch, font=f)
+    gw, gh = b[2] - b[0], b[3] - b[1]
+    gd.text(((cw - gw) / 2 - b[0], (chh - gh) / 2 - b[1]), ch, font=f,
+            fill=tuple(color) + (255,))
+    cell = cell.filter(ImageFilter.MaxFilter(3))
+    img.alpha_composite(cell)
+
+
+def _action_bar_png(pinned, done, hover, disabled, scale) -> str:
+    """三个图标按钮装在一个胶囊容器里（苹果工具栏那种分组）。"""
+    S = 4
+    cell = int(round(34 * scale * S))
+    h = int(round(26 * scale * S))
+    W = cell * 3
+    r = h // 2
+
+    img = Image.new("RGBA", (W, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    # 容器
+    d.rounded_rectangle([0, 0, W - 1, h - 1], radius=r, fill=(255, 255, 255, 12))
+    d.rounded_rectangle([0, 0, W - 1, h - 1], radius=r,
+                        outline=(255, 255, 255, 16), width=max(1, S // 2))
+
+    font_path = _icon_font()
+    names = ("pin_done" if pinned else "pin", "check" if done else "copy", "close")
+
+    for i, name in enumerate(names):
+        x0 = i * cell
+        # 悬停/激活底色
+        if pinned and i == 0:
+            d.rounded_rectangle([x0 + 2, 2, x0 + cell - 3, h - 3], radius=(h - 4) // 2,
+                                fill=(10, 132, 255, 46))
+        elif done and i == 1:
+            d.rounded_rectangle([x0 + 2, 2, x0 + cell - 3, h - 3], radius=(h - 4) // 2,
+                                fill=(10, 132, 255, 42))
+        elif hover == i:
+            d.rounded_rectangle([x0 + 2, 2, x0 + cell - 3, h - 3], radius=(h - 4) // 2,
+                                fill=(255, 255, 255, 26))
+
+        if name == "pin_done":
+            ch, color = _ICON_GLYPHS["pin_on"], T.ACCENT
+        elif name == "pin":
+            ch = _ICON_GLYPHS["pin"]
+            color = T.TEXT if hover == i else T.DIM
+        elif name == "check":
+            ch, color = _ICON_GLYPHS["check"], T.ACCENT
+        elif name == "copy":
+            ch = _ICON_GLYPHS["copy"]
+            color = "#4A4A4E" if disabled else (T.TEXT if hover == i else T.DIM)
+        else:
+            ch = _ICON_GLYPHS["close"]
+            color = T.TEXT if hover == i else T.DIM
+
+        if ch and font_path:
+            sub = Image.new("RGBA", (cell, h), (0, 0, 0, 0))
+            _draw_glyph(sub, ch, _hex_rgb(color), scale, cell, h, font_path)
+            img.alpha_composite(sub, (x0, 0))
+
+    out = img.resize((W // S, h // S), Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+class ActionBar:
+    """钉住 / 复制 / 关闭 三合一的分组按钮。"""
+
+    def __init__(self, parent, ov, on_pin, on_copy, on_close):
+        self.o = ov
+        self.on = (on_pin, on_copy, on_close)
+        self.pinned = False
+        self.done = False
+        self.disabled = False
+        self.hover = None
+        self._cache = {}
+        w = ov.px(34 * 3)
+        self.widget = tk.Label(parent, bg=T.BG, bd=0, cursor="hand2")
+        self.widget.configure(image=self._img())
+        self.widget.bind("<Motion>", self._motion)
+        self.widget.bind("<Leave>", self._leave)
+        self.widget.bind("<Button-1>", self._click)
+
+    def _cell_w(self):
+        return max(1, self.widget.winfo_width() // 3 or self.o.px(34))
+
+    def _idx_at(self, x):
+        return min(2, max(0, int(x // self._cell_w())))
+
+    def _motion(self, e):
+        i = self._idx_at(e.x)
+        if i != self.hover:
+            self.hover = i
+            self.widget.configure(image=self._img())
+
+    def _leave(self, _):
+        if self.hover is not None:
+            self.hover = None
+            self.widget.configure(image=self._img())
+
+    def _click(self, e):
+        self.on[self._idx_at(e.x)]()
+
+    def _img(self):
+        key = (self.pinned, self.done, self.hover, self.disabled)
+        if key not in self._cache:
+            self._cache[key] = tk.PhotoImage(data=_action_bar_png(
+                self.pinned, self.done, self.hover, self.disabled, self.o.s))
+        return self._cache[key]
+
+    def refresh(self):
+        self.widget.configure(image=self._img())
+
+    def set_pinned(self, v):
+        self.pinned = bool(v)
+        self.refresh()
+
+    def set_done(self, v):
+        self.done = bool(v)
+        self.refresh()
+
+    def set_disabled(self, v):
+        self.disabled = bool(v)
+        self.refresh()
 
 
 class ImageChip:
@@ -589,15 +740,9 @@ class _Panel:
                              font=ov.font(F_META), anchor="w")
         self.meta.pack(side="left")
 
-        self._icons = {}
-        self.close_btn = self._icon_btn("close", self.o.hide_panel)
-        self.close_btn.pack(side="right")
-        self.copy_btn = self._icon_btn("copy", self._copy)
-        self.copy_btn.pack(side="right", padx=(0, ov.px(4)))
-        self.pin_btn = self._icon_btn("pin", self.toggle_pin)
-        self.pin_btn.pack(side="right", padx=(0, ov.px(4)))
-        self.pin_btn.bind("<Enter>", lambda e: self._paint_pin(True))
-        self.pin_btn.bind("<Leave>", lambda e: self._paint_pin(False))
+        self.actions = ActionBar(self.head, ov, self.toggle_pin,
+                                 self._copy, self.o.hide_panel)
+        self.actions.widget.pack(side="right")
 
         # 头部下面一道极细的分隔线
         self.hair = tk.Frame(self.body, bg=T.HAIR, height=1)
@@ -629,13 +774,8 @@ class _Panel:
             w.bind("<ButtonPress-1>", self._start_drag)
             w.bind("<B1-Motion>", self._do_drag)
 
-        self.copy_btn.bind("<Enter>", lambda e: self._paint_copy(hover=True))
-        self.copy_btn.bind("<Leave>", lambda e: self._paint_copy())
-
         self.orig.pack_forget()
         self.foot.pack_forget()
-        self._paint_pin(False)
-        self._paint_copy()
 
     # -- 小组件 ----------------------------------------------------
     def _btn(self, parent, text, cmd):
@@ -647,40 +787,14 @@ class _Panel:
         b.bind("<Leave>", lambda e: b.configure(fg=T.FAINT, bg=T.BG))
         return b
 
-    def _icon(self, name, color, filled=False):
-        key = (name, color, filled)
-        if key not in self._icons:
-            self._icons[key] = tk.PhotoImage(data=_icon_png(
-                name, 16, _hex_rgb(color), _hex_rgb(T.BG), filled, self.o.s))
-        return self._icons[key]
-
-    def _icon_btn(self, name, cmd):
-        b = tk.Label(self.head, image=self._icon(name, T.FAINT), bg=T.BG,
-                     padx=self.o.px(5), pady=self.o.px(4), cursor="hand2")
-        b.bind("<Button-1>", lambda e: cmd())
-        b.bind("<Enter>", lambda e: b.configure(image=self._icon(name, T.TEXT)))
-        b.bind("<Leave>", lambda e: b.configure(image=self._icon(name, T.FAINT)))
-        return b
-
-    def _paint_copy(self, hover=False, done=False, disabled=False):
-        if disabled:
-            self.copy_btn.configure(image=self._icon("copy", "#4A4A4E"))
-            return
-        if done:
-            self.copy_btn.configure(image=self._icon("check", T.ACCENT))
-            return
-        self.copy_btn.configure(image=self._icon("copy", T.TEXT if hover else T.FAINT))
-
-    # -- 钉住 ------------------------------------------------------
+    # -- 钉住 / 复制 -----------------------------------------------
     def toggle_pin(self):
         self.pinned = not self.pinned
-        self._paint_pin(False)
+        self.actions.set_pinned(self.pinned)
 
-    def _paint_pin(self, hover: bool):
-        if self.pinned:
-            self.pin_btn.configure(image=self._icon("pin", T.ACCENT, True))
-        else:
-            self.pin_btn.configure(image=self._icon("pin", T.TEXT if hover else T.FAINT))
+    def _paint_copy(self, hover=False, done=False, disabled=False):
+        self.actions.set_disabled(disabled)
+        self.actions.set_done(done)
 
     def _start_drag(self, e):
         self._drag = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
@@ -809,9 +923,9 @@ class _Panel:
             if not text:
                 return
             sys_win.set_clipboard_text(text)
-            self._paint_copy(done=True)
+            self.actions.set_done(True)
             self.o.root.after(
-                1300, lambda: self._paint_copy()
+                1300, lambda: self.actions.set_done(False)
                 if self.win is not None and self.win.winfo_exists() else None)
         except Exception:
             pass
