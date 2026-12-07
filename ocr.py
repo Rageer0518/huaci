@@ -34,6 +34,24 @@ def tidy(text: str) -> str:
     return "\n".join(ln for ln in lines if ln)
 
 
+def _upscale(path: str):
+    """宽度小于 1400 的图放大 2 倍，返回新路径（失败返回 None）。"""
+    try:
+        from PIL import Image
+        img = Image.open(path)
+        w, h = img.size
+        if w >= 1400:
+            return None
+        if w * h > 4000 * 3000:          # 别把超大图再放大
+            return None
+        up = img.resize((w * 2, h * 2), Image.LANCZOS)
+        out = os.path.join(os.path.dirname(path), "_ocr_up.png")
+        up.save(out)
+        return out
+    except Exception:
+        return None
+
+
 def recognize(image_path: str, lang: str = "", timeout: float = 30.0) -> str:
     """识别一张图片里的文字。失败抛 OcrError。"""
     if not os.path.exists(PS1):
@@ -43,6 +61,11 @@ def recognize(image_path: str, lang: str = "", timeout: float = 30.0) -> str:
 
     # WinRT 的 GetFileFromPathAsync 不认正斜杠，统一换成反斜杠
     image_path = os.path.abspath(image_path)
+
+    # 小图先放大：Windows OCR 对字号很敏感，14px 的正文在 2 倍下识别率明显更高
+    scaled = _upscale(image_path)
+    if scaled:
+        image_path = scaled
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
            "-File", PS1, "-Path", image_path]
     if lang:
@@ -65,4 +88,29 @@ def recognize(image_path: str, lang: str = "", timeout: float = 30.0) -> str:
         first = next((ln.strip() for ln in err.splitlines() if ln.strip()), "")
         raise OcrError("OCR 失败" + (f"：{first[:70]}" if first else ""))
 
-    return tidy(p.stdout or "")
+    text = tidy(p.stdout or "")
+
+    # 一个字都没认出来：放大到 3 倍再试一次（小字/低对比度的兜底）
+    if len(text.strip()) < 2 and not lang:
+        try:
+            from PIL import Image
+            img = Image.open(os.path.abspath(image_path))
+            w, h = img.size
+            if w * 3 <= 6000:
+                big = img.resize((w * 3, h * 3), Image.LANCZOS)
+                out = os.path.join(os.path.dirname(os.path.abspath(image_path)),
+                                   "_ocr_up3.png")
+                big.save(out)
+                cmd2 = cmd[:-1] + [out]
+                p2 = subprocess.run(cmd2, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace",
+                                    timeout=timeout,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if p2.returncode == 0:
+                    t2 = tidy(p2.stdout or "")
+                    if len(t2.strip()) > len(text.strip()):
+                        text = t2
+        except Exception:
+            pass
+
+    return text

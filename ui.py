@@ -204,6 +204,64 @@ def _chip_png(text: str, px: int, fill, fg, radius: int, pad_x: int,
     return b64
 
 
+_ICON_CACHE = {}
+
+
+def _hex_rgb(h: str):
+    h = h.lstrip("#")
+    return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _icon_png(name: str, size: int, color, bg, filled: bool = False,
+              scale: float = 1.0) -> str:
+    """画 16px 级的扁平矢量小图标（PIL 画，4 倍超采样）。"""
+    key = (name, size, tuple(color), tuple(bg), filled, round(scale, 2))
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+
+    S = 4
+    n = int(round(size * scale * S))
+    img = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    c = tuple(color) + (255,)
+    b = tuple(bg) + (255,)
+    lw = max(1, int(round(1.5 * scale * S)))
+
+    if name == "copy":
+        r = int(n * 0.15)
+        # 后面那张纸：只留轮廓
+        d.rounded_rectangle([n * 0.16, n * 0.16, n * 0.66, n * 0.66],
+                            radius=r, outline=c, width=lw)
+        # 前面那张：先用底色盖掉后面的线，再描边
+        d.rounded_rectangle([n * 0.34, n * 0.34, n * 0.84, n * 0.84],
+                            radius=r, fill=b, outline=c, width=lw)
+
+    elif name == "check":
+        w = max(2, int(round(1.9 * scale * S)))
+        d.line([n * 0.20, n * 0.52, n * 0.42, n * 0.74], fill=c, width=w)
+        d.line([n * 0.42, n * 0.74, n * 0.82, n * 0.26], fill=c, width=w)
+
+    elif name == "pin":
+        # 钉帽
+        d.rounded_rectangle([n * 0.28, n * 0.10, n * 0.72, n * 0.25],
+                            radius=int(n * 0.05), fill=c if filled else b,
+                            outline=c, width=lw)
+        # 钉身
+        body = [(n * 0.36, n * 0.27), (n * 0.64, n * 0.27),
+                (n * 0.56, n * 0.52), (n * 0.44, n * 0.52)]
+        d.polygon(body, fill=c if filled else b, outline=c)
+        # 针尖
+        d.line([n * 0.5, n * 0.52, n * 0.5, n * 0.90], fill=c, width=lw)
+
+    out = img.resize((int(round(size * scale)), int(round(size * scale))),
+                     Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    _ICON_CACHE[key] = b64
+    return b64
+
+
 class ImageChip:
     """一个图片胶囊按钮，支持多状态（normal / hover / on），点击回调。"""
 
@@ -480,12 +538,13 @@ class _Panel:
                              font=ov.font(F_META), anchor="w")
         self.meta.pack(side="left")
 
+        self._icons = {}
         self.close_btn = self._btn(self.head, "✕", self.o.hide_panel)
         self.close_btn.pack(side="right")
-        self.copy_btn = self._btn(self.head, "复制", self._copy)
-        self.copy_btn.pack(side="right", padx=(0, ov.px(3)))
-        self.pin_btn = self._btn(self.head, "钉住", self.toggle_pin)
-        self.pin_btn.pack(side="right", padx=(0, ov.px(3)))
+        self.copy_btn = self._icon_btn("copy", self._copy)
+        self.copy_btn.pack(side="right", padx=(0, ov.px(4)))
+        self.pin_btn = self._icon_btn("pin", self.toggle_pin)
+        self.pin_btn.pack(side="right", padx=(0, ov.px(4)))
         self.pin_btn.bind("<Enter>", lambda e: self._paint_pin(True))
         self.pin_btn.bind("<Leave>", lambda e: self._paint_pin(False))
 
@@ -519,9 +578,13 @@ class _Panel:
             w.bind("<ButtonPress-1>", self._start_drag)
             w.bind("<B1-Motion>", self._do_drag)
 
+        self.copy_btn.bind("<Enter>", lambda e: self._paint_copy(hover=True))
+        self.copy_btn.bind("<Leave>", lambda e: self._paint_copy())
+
         self.orig.pack_forget()
         self.foot.pack_forget()
         self._paint_pin(False)
+        self._paint_copy()
 
     # -- 小组件 ----------------------------------------------------
     def _btn(self, parent, text, cmd):
@@ -533,6 +596,28 @@ class _Panel:
         b.bind("<Leave>", lambda e: b.configure(fg=T.FAINT, bg=T.BG))
         return b
 
+    def _icon(self, name, color, filled=False):
+        key = (name, color, filled)
+        if key not in self._icons:
+            self._icons[key] = tk.PhotoImage(data=_icon_png(
+                name, 15, _hex_rgb(color), _hex_rgb(T.BG), filled, self.o.s))
+        return self._icons[key]
+
+    def _icon_btn(self, name, cmd):
+        b = tk.Label(self.head, image=self._icon(name, T.FAINT), bg=T.BG,
+                     padx=self.o.px(5), pady=self.o.px(3), cursor="hand2")
+        b.bind("<Button-1>", lambda e: cmd())
+        return b
+
+    def _paint_copy(self, hover=False, done=False, disabled=False):
+        if disabled:
+            self.copy_btn.configure(image=self._icon("copy", "#4A4A4E"))
+            return
+        if done:
+            self.copy_btn.configure(image=self._icon("check", T.ACCENT))
+            return
+        self.copy_btn.configure(image=self._icon("copy", T.TEXT if hover else T.FAINT))
+
     # -- 钉住 ------------------------------------------------------
     def toggle_pin(self):
         self.pinned = not self.pinned
@@ -540,10 +625,9 @@ class _Panel:
 
     def _paint_pin(self, hover: bool):
         if self.pinned:
-            self.pin_btn.configure(text="已钉住", fg=T.ACCENT, bg=T.BG)
+            self.pin_btn.configure(image=self._icon("pin", T.ACCENT, True))
         else:
-            self.pin_btn.configure(text="钉住", fg=T.TEXT if hover else T.FAINT,
-                                   bg=T.BG_SOFT if hover else T.BG)
+            self.pin_btn.configure(image=self._icon("pin", T.TEXT if hover else T.FAINT))
 
     def _start_drag(self, e):
         self._drag = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
@@ -606,7 +690,7 @@ class _Panel:
         self.trans.configure(text="正在翻译…", fg=T.DIM)
         self._show_orig(False)
         self._show_foot(False)
-        self.copy_btn.configure(state="disabled")
+        self._paint_copy(disabled=True)
         pair = f"{LANG_NAME.get(src_hint or '', src_hint or '自动识别')} → {LANG_NAME.get(target, target)}"
         self.meta.configure(text=pair)
         self._spin_tick(pair)
@@ -649,7 +733,7 @@ class _Panel:
         today = result.get("today")
         self.foot_r.configure(text=f"今日 {int(today):,}" if today else "")
         self._show_foot(True)
-        self.copy_btn.configure(state="normal", text="复制", fg=T.FAINT)
+        self._paint_copy()
         self._settle(x, y)
 
     def render_error(self, x, y, msg: str):
@@ -663,7 +747,7 @@ class _Panel:
         self.foot_l.configure(text="Esc 关闭")
         self.foot_r.configure(text="")
         self._show_foot(True)
-        self.copy_btn.configure(state="disabled")
+        self._paint_copy(disabled=True)
         self._settle(x, y)
 
     def _copy(self):
@@ -672,9 +756,9 @@ class _Panel:
             if not text:
                 return
             sys_win.set_clipboard_text(text)
-            self.copy_btn.configure(text="已复制", fg=T.ACCENT)
+            self._paint_copy(done=True)
             self.o.root.after(
-                1200, lambda: self.copy_btn.configure(text="复制", fg=T.FAINT)
+                1300, lambda: self._paint_copy()
                 if self.win is not None and self.win.winfo_exists() else None)
         except Exception:
             pass

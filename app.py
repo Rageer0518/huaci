@@ -272,17 +272,26 @@ class App:
         self._capturing = capture.RegionCapture(self.root, self._on_region)
         self._capturing.start()
 
-    def _on_region(self, box):
+    def _on_region(self, img, err=None):
         self._capturing = None
-        if not box:
+        if err:
+            x, y = sys_win.cursor_pos()
+            self.ov.show_error(x, y, err)
+            return
+        if img is None:
             return
         try:
-            img = capture.grab_region(box)
             path = capture.save_temp(img)
+            try:
+                img.save(os.path.join(config.APP_DIR, "huaci_last_ocr.png"))
+            except Exception:
+                pass
+            log(f"截屏 OCR：{img.size[0]}x{img.size[1]}")
         except Exception as e:
-            self.ov.show_error(box[2], box[3], f"截图失败：{e}")
+            x, y = sys_win.cursor_pos()
+            self.ov.show_error(x, y, f"截图失败：{e}")
             return
-        x, y = box[2], box[3]
+        x, y = sys_win.cursor_pos()
         self.ov.show_loading(x, y, "", self.cfg.get("target", "zh-CN"))
         self._busy = True
         threading.Thread(target=self._ocr_work, args=(path, x, y), daemon=True).start()
