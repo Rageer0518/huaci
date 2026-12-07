@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from difflib import SequenceMatcher
 
 import requests
 
@@ -59,6 +60,18 @@ def is_word_like(text: str) -> bool:
     """一个词或极短短语（没有句读），适合词典式解释。"""
     t = text.strip()
     return 0 < len(t) <= 24 and not _HAS_SPACE_OR_PUNCT.search(t)
+
+
+def looks_untranslated(src: str, out: str) -> bool:
+    """译文和原文几乎一样——多半是原文本身就不是可识别的文字
+    （比如日本网站用形近汉字替换假名，复制出来全是汉字）。"""
+    a = "".join((src or "").split())[:400]
+    b = "".join((out or "").split())[:400]
+    if len(a) < 8 or len(b) < 8:
+        return False
+    if max(len(a), len(b)) / min(len(a), len(b)) > 2.0:
+        return False
+    return SequenceMatcher(None, a, b).ratio() > 0.82
 
 
 def script_of(text: str) -> str:
@@ -276,7 +289,8 @@ def translate(text: str, cfg: dict) -> dict:
                 src_show = src_force or script_of(limited)
             res = {"ok": True, "text": out, "provider": name,
                    "src": src_show, "target": target,
-                   "truncated": len(text) > 6000}
+                   "truncated": len(text) > 6000,
+                   "same": looks_untranslated(limited, out)}
             if usage:
                 res["usage"] = usage
             return res

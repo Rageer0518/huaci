@@ -995,6 +995,8 @@ class _Panel:
             bits.append("滚轮查看全部")
         if result.get("truncated"):
             bits.append("原文过长")
+        if result.get("same"):
+            bits.append("译文≈原文")
         self.foot_l.configure(text=" · ".join(bits) + "   Esc 关闭")
         today = result.get("today")
         self.foot_r.configure(text=f"今日 {int(today):,}" if today else "")
