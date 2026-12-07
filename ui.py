@@ -977,7 +977,7 @@ class _Panel:
 
 
 # ------------------------------------------------------------------ 设置窗口
-VERSION = "1.3.2"
+VERSION = "1.3.3"
 
 
 def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
