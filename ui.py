@@ -212,10 +212,66 @@ def _hex_rgb(h: str):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
+_ICON_FONT_CANDIDATES = (
+    "C:/Windows/Fonts/SegoeIcons.ttf",      # Win11：Segoe Fluent Icons
+    "C:/Windows/Fonts/segmdl2.ttf",         # Win10：Segoe MDL2 Assets
+)
+# 现成的系统图标，不再自己画
+_ICON_GLYPHS = {
+    "copy": "\uE8C8",
+    "pin": "\uE718",          # 未钉：横放的图钉（动作）
+    "pin_on": "\uE840",       # 已钉：斜放的实心图钉（状态）
+    "check": "\uE8FB",
+    "close": "\uE711",
+}
+
+
+def _icon_font():
+    for path in _ICON_FONT_CANDIDATES:
+        if os.path.exists(path):
+            return path
+    return None
+
+
 def _icon_png(name: str, size: int, color, bg, filled: bool = False,
               scale: float = 1.0) -> str:
-    """画 16px 级的扁平矢量小图标（PIL 画，4 倍超采样）。"""
+    """用 Windows 自带的图标字体渲染（Segoe Fluent Icons / MDL2 Assets）。"""
     key = (name, size, tuple(color), tuple(bg), filled, round(scale, 2))
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+
+    glyph = "pin_on" if (name == "pin" and filled) else name
+    ch = _ICON_GLYPHS.get(glyph)
+    font_path = _icon_font()
+
+    if not ch or not font_path:
+        return _icon_png_fallback(name, size, color, bg, filled, scale)
+
+    S = 4
+    n = int(round(size * scale))
+    big = n * S
+    img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    try:
+        f = ImageFont.truetype(font_path, big)
+        b = d.textbbox((0, 0), ch, font=f)
+        w, h = b[2] - b[0], b[3] - b[1]
+        d.text(((big - w) / 2 - b[0], (big - h) / 2 - b[1]), ch, font=f,
+               fill=tuple(color) + (255,))
+    except Exception:
+        return _icon_png_fallback(name, size, color, bg, filled, scale)
+
+    out = img.resize((n, n), Image.LANCZOS)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode()
+    _ICON_CACHE[key] = b64
+    return b64
+
+
+def _icon_png_fallback(name, size, color, bg, filled=False, scale=1.0):
+    """没有图标字体时的退路：手绘。"""
+    key = ("fallback", name, size, tuple(color), tuple(bg), filled, round(scale, 2))
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
 
@@ -226,35 +282,30 @@ def _icon_png(name: str, size: int, color, bg, filled: bool = False,
     c = tuple(color) + (255,)
     b = tuple(bg) + (255,)
     lw = max(1, int(round(1.5 * scale * S)))
-
     if name == "copy":
         r = int(n * 0.15)
-        # 后面那张纸：只留轮廓
         d.rounded_rectangle([n * 0.16, n * 0.16, n * 0.66, n * 0.66],
                             radius=r, outline=c, width=lw)
-        # 前面那张：先用底色盖掉后面的线，再描边
         d.rounded_rectangle([n * 0.34, n * 0.34, n * 0.84, n * 0.84],
                             radius=r, fill=b, outline=c, width=lw)
-
     elif name == "check":
         w = max(2, int(round(1.9 * scale * S)))
         d.line([n * 0.20, n * 0.52, n * 0.42, n * 0.74], fill=c, width=w)
         d.line([n * 0.42, n * 0.74, n * 0.82, n * 0.26], fill=c, width=w)
-
+    elif name == "close":
+        w = max(2, int(round(1.6 * scale * S)))
+        d.line([n * 0.25, n * 0.25, n * 0.75, n * 0.75], fill=c, width=w)
+        d.line([n * 0.75, n * 0.25, n * 0.25, n * 0.75], fill=c, width=w)
     elif name == "pin":
-        # 钉帽
         d.rounded_rectangle([n * 0.28, n * 0.10, n * 0.72, n * 0.25],
                             radius=int(n * 0.05), fill=c if filled else b,
                             outline=c, width=lw)
-        # 钉身
         body = [(n * 0.36, n * 0.27), (n * 0.64, n * 0.27),
                 (n * 0.56, n * 0.52), (n * 0.44, n * 0.52)]
         d.polygon(body, fill=c if filled else b, outline=c)
-        # 针尖
         d.line([n * 0.5, n * 0.52, n * 0.5, n * 0.90], fill=c, width=lw)
 
-    out = img.resize((int(round(size * scale)), int(round(size * scale))),
-                     Image.LANCZOS)
+    out = img.resize((int(round(size * scale)), int(round(size * scale))), Image.LANCZOS)
     buf = io.BytesIO()
     out.save(buf, "PNG")
     b64 = base64.b64encode(buf.getvalue()).decode()
@@ -539,7 +590,7 @@ class _Panel:
         self.meta.pack(side="left")
 
         self._icons = {}
-        self.close_btn = self._btn(self.head, "✕", self.o.hide_panel)
+        self.close_btn = self._icon_btn("close", self.o.hide_panel)
         self.close_btn.pack(side="right")
         self.copy_btn = self._icon_btn("copy", self._copy)
         self.copy_btn.pack(side="right", padx=(0, ov.px(4)))
@@ -600,13 +651,15 @@ class _Panel:
         key = (name, color, filled)
         if key not in self._icons:
             self._icons[key] = tk.PhotoImage(data=_icon_png(
-                name, 15, _hex_rgb(color), _hex_rgb(T.BG), filled, self.o.s))
+                name, 16, _hex_rgb(color), _hex_rgb(T.BG), filled, self.o.s))
         return self._icons[key]
 
     def _icon_btn(self, name, cmd):
         b = tk.Label(self.head, image=self._icon(name, T.FAINT), bg=T.BG,
-                     padx=self.o.px(5), pady=self.o.px(3), cursor="hand2")
+                     padx=self.o.px(5), pady=self.o.px(4), cursor="hand2")
         b.bind("<Button-1>", lambda e: cmd())
+        b.bind("<Enter>", lambda e: b.configure(image=self._icon(name, T.TEXT)))
+        b.bind("<Leave>", lambda e: b.configure(image=self._icon(name, T.FAINT)))
         return b
 
     def _paint_copy(self, hover=False, done=False, disabled=False):
