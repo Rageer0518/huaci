@@ -158,6 +158,12 @@ SYS_SENTENCE = (
     "只输出译文本身：不要解释、不要加引号、不要复述原文、不要加前缀。"
     "保留原文换行与标点风格，专有名词用通行译法，代码/变量名/数学符号保持原样。"
 )
+SYS_AUTO = (
+    "你是专业翻译。先判断原文的主要语言：如果是中文，翻译成英文；"
+    "如果是其它语言（日语、韩语、英语等），翻译成简体中文。"
+    "只输出译文本身：不要解释、不要加引号、不要复述原文、不要加前缀。"
+    "保留原文换行与标点风格，专有名词用通行译法，代码/变量名/数学符号保持原样。"
+)
 SYS_WORD = (
     "用户在阅读时划选了一个词或短语。请给出紧凑的词典式解释，用{target}输出："
     "若有音标就给出音标；给出词性；2-3 条简明释义；如有常见搭配或一个例句就加一行。"
@@ -165,7 +171,7 @@ SYS_WORD = (
 )
 
 
-def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0):
+def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0, auto_dir: bool = False):
     p = cfg.get("llm") or {}
     key = (p.get("api_key") or "").strip()
     if not key:
@@ -173,7 +179,12 @@ def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0):
     base = (p.get("base_url") or "https://api.deepseek.com").rstrip("/")
     url = base + "/chat/completions"
     target_name = LANG_NAME.get(tl, tl)
-    sys_prompt = (SYS_WORD if is_word_like(text) else SYS_SENTENCE).format(target=target_name)
+    if auto_dir and not is_word_like(text):
+        # 让模型自己判方向：纯汉字的日文在字符层面和中文无法区分，本地方案做不到
+        sys_prompt = SYS_AUTO
+    else:
+        sys_prompt = (SYS_WORD if is_word_like(text) else SYS_SENTENCE).format(
+            target=target_name)
     body = {
         "model": p.get("model") or "deepseek-chat",
         "messages": [
@@ -212,6 +223,8 @@ def translate(text: str, cfg: dict) -> dict:
         return {"ok": False, "error": "没有文字可翻译"}
     limited = text[:6000]
 
+    target_cfg = cfg.get("target", "zh-CN")
+    auto_dir = bool(cfg.get("auto_swap", True)) and target_cfg.startswith("zh")
     src_hint, target = pick_targets(limited, cfg)
     provider = (cfg.get("provider") or "google").lower()
 
@@ -227,19 +240,40 @@ def translate(text: str, cfg: dict) -> dict:
         pass  # 保持简单：超长文本截断，由调用方提示
 
     last = ""
+    src_force = None
     for name in chain:
         try:
             usage = None
             if name == "llm":
-                out, det, usage = llm(limited, target, cfg)
+                out, det, usage = llm(limited, target, cfg, auto_dir=auto_dir)
             elif name == "google":
                 out, det = google(limited, target)
+                # Google 会回报检测到的源语言：方向不对就补一次
+                if auto_dir and det:
+                    want = "en" if det.lower().startswith("zh") else target_cfg
+                    if want != target:
+                        out2, det2 = google(limited, want)
+                        if out2:
+                            out, det, target = out2, det2, want
             else:
                 out, det = mymemory(limited, target)
             if not out:
                 last = f"{name} 返回空结果"
                 continue
-            src_show = det if (det and det != "auto") else (src_hint if src_hint != "auto" else script_of(limited))
+            # LLM 自己决定了方向，按输出文字反推真实方向
+            if auto_dir and name == "llm":
+                out_is_en = script_of(out) == "auto"
+                target = "en" if out_is_en else target_cfg
+                if not out_is_en and src_hint in ("zh", "auto"):
+                    src_force = "auto"       # 模型判定原文不是中文，就别硬写"中文"
+            if src_force:
+                src_show = src_force
+            elif det and det != "auto":
+                src_show = det
+            elif src_hint != "auto":
+                src_show = src_hint
+            else:
+                src_show = src_force or script_of(limited)
             res = {"ok": True, "text": out, "provider": name,
                    "src": src_show, "target": target,
                    "truncated": len(text) > 6000}
