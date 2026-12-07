@@ -328,6 +328,22 @@ class App:
 
     def _ocr_work(self, path: str, x: int, y: int):
         try:
+            mode = (self.cfg.get("ocr_mode") or "ocr").lower()
+            if mode == "vision" and translate.vision_ready(self.cfg):
+                # 视觉模型：识别 + 翻译一步到位，本地不跑 OCR
+                try:
+                    out, vuse = translate.vision_translate(
+                        path, self.cfg, self.cfg.get("target", "zh-CN"))
+                    tok = (vuse or {}).get("total")
+                    if tok:
+                        usage.add(int(tok))
+                    res = {"ok": True, "text": out, "provider": "vision",
+                           "src": translate.script_of(out), "target": self.cfg.get("target", "zh-CN"),
+                           "usage": vuse, "today": usage.today(), "elapsed": 0.0}
+                    self.q.put(("result", x, y, res, "（视觉模型直接识图翻译，无原文）"))
+                    return
+                except Exception as e:
+                    log(f"vision 失败，回退 OCR：{e}")
             text = ocr.recognize(path, engine=self.cfg.get("ocr_engine", "auto"))
             if not text.strip():
                 self.q.put(("error", x, y,

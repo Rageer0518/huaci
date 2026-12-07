@@ -237,6 +237,61 @@ def llm(text: str, tl: str, cfg: dict, timeout: float = 30.0,
     }
 
 
+# ---------------------------------------------------------------- 视觉模型（截图直翻）
+def vision_ready(cfg: dict) -> bool:
+    v = cfg.get("vision") or {}
+    return bool((v.get("api_key") or "").strip())
+
+
+def vision_translate(image_path: str, cfg: dict, target: str = "zh-CN",
+                     timeout: float = 60.0):
+    """把截图交给多模态模型：识别 + 翻译一步到位，不需要本地 OCR。"""
+    import base64
+
+    v = cfg.get("vision") or {}
+    key = (v.get("api_key") or "").strip()
+    if not key:
+        raise TranslateError("视觉模型没配 Key")
+    base = (v.get("base_url") or "https://api.openai.com/v1").rstrip("/")
+    model = (v.get("model") or "gpt-4o-mini").strip()
+
+    with open(image_path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode()
+    target_name = LANG_NAME.get(target, target)
+    prompt = (f"识别图片里的所有文字，并翻译成{target_name}。"
+              "保留原有换行和段落；游戏名、作品名、品牌等专有名词用通行中文译名；"
+              "如果原文已经是目标语言，就原样输出。只输出译文，不要解释。")
+    body = {
+        "model": model,
+        "messages": [{
+            "role": "user",
+            "content": [
+                {"type": "text", "text": prompt},
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{b64}"}},
+            ],
+        }],
+        "temperature": 0.2,
+    }
+    try:
+        r = requests.post(base + "/chat/completions", json=body, timeout=timeout,
+                          headers={"Authorization": f"Bearer {key}",
+                                   "Content-Type": "application/json"})
+    except Exception as e:
+        raise TranslateError(f"视觉模型连不上：{type(e).__name__}") from e
+    if r.status_code != 200:
+        raise TranslateError(f"视觉模型返回 {r.status_code}：{r.text[:120]}")
+    try:
+        data = r.json()
+        out = data["choices"][0]["message"]["content"].strip()
+    except Exception:
+        raise TranslateError("视觉模型返回格式异常")
+    usage = data.get("usage") or {}
+    return out, {"prompt": usage.get("prompt_tokens"),
+                 "completion": usage.get("completion_tokens"),
+                 "total": usage.get("total_tokens")}
+
+
 # ---------------------------------------------------------------- 统一入口
 def translate(text: str, cfg: dict, from_ocr: bool = False) -> dict:
     """返回 {ok, text, provider, src, target, error}。"""

@@ -967,7 +967,8 @@ class _Panel:
         src = result.get("src") or ""
         src_show = LANG_NAME.get(src, (src or "自动").upper())
         tgt = LANG_NAME.get(result.get("target", "zh-CN"), result.get("target", ""))
-        engine = {"google": "Google", "llm": "AI", "mymemory": "MyMemory"}.get(
+        engine = {"google": "Google", "llm": "AI", "mymemory": "MyMemory",
+                  "vision": "视觉模型"}.get(
             result.get("provider", ""), result.get("provider", ""))
 
         self._last = (x, y, original, result.get("target", "zh-CN"))
@@ -1126,6 +1127,7 @@ def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
         return holder
 
     state = {"provider": cfg.get("provider", "google"),
+             "ocr_mode": cfg.get("ocr_mode", "ocr"),
              "target": cfg.get("target", "zh-CN"),
              "bubble": bool(cfg.get("bubble", True)),
              "auto_swap": bool(cfg.get("auto_swap", True))}
@@ -1160,6 +1162,10 @@ def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
     segmented(row, [("zh-CN", "简体中文"), ("en", "English"),
                     ("ja", "日本語"), ("ko", "한국어")],
               state["target"], lambda k: state.update(target=k))
+
+    row = section("截屏翻译（Ctrl+Alt+S）")
+    segmented(row, [("ocr", "本地 OCR"), ("vision", "视觉模型")],
+              state["ocr_mode"], lambda k: state.update(ocr_mode=k))
 
     row = section("行为")
 
@@ -1212,6 +1218,15 @@ def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
         e.pack(fill="x", ipady=s(7))
         return e
 
+    tk.Label(pad, text="视觉模型（选「视觉模型」时生效；OpenAI 兼容的多模态接口）",
+             bg=T.BG, fg=T.DIM, font=ov.font(12)).pack(anchor="w", pady=(s(18), s(4)))
+    vis = cfg.get("vision", {})
+    v_key = entry("视觉模型 API Key", vis.get("api_key", ""), show="•")
+    v_base = entry("视觉模型接口地址", vis.get("base_url", "https://api.openai.com/v1"))
+    v_model = entry("视觉模型名称", vis.get("model", "gpt-4o-mini"))
+
+    tk.Label(pad, text="AI 接口", bg=T.BG, fg=T.DIM,
+             font=ov.font(12)).pack(anchor="w", pady=(s(18), s(4)))
     e_key = entry("API Key", llm.get("api_key", ""), show="•")
     e_base = entry("接口地址", llm.get("base_url", "https://api.deepseek.com"))
     e_model = entry("模型", llm.get("model", "deepseek-chat"))
@@ -1226,6 +1241,10 @@ def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
         cfg["target"] = state["target"]
         cfg["bubble"] = state["bubble"]
         cfg["auto_swap"] = state["auto_swap"]
+        cfg["ocr_mode"] = state["ocr_mode"]
+        cfg["vision"] = {"api_key": v_key.get().strip(),
+                         "base_url": v_base.get().strip() or "https://api.openai.com/v1",
+                         "model": v_model.get().strip() or "gpt-4o-mini"}
         cfg["llm"] = {"api_key": e_key.get().strip(),
                       "base_url": e_base.get().strip() or "https://api.deepseek.com",
                       "model": e_model.get().strip() or "deepseek-chat"}

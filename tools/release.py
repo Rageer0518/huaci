@@ -127,6 +127,12 @@ def build_portable(portable_dir: str, version: str) -> str:
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, src), target)
 
+    # 瘦身：删掉运行时用不到的 Tcl/Tk 附属文件、pywin32 冗余模块、Pillow 插件、标准库
+    log("瘦身…")
+    slim = os.path.join(ROOT, "tools", "slim.py")
+    if os.path.exists(slim):
+        run([sys.executable, slim, portable_dir], check=False)
+
     # 打包前先自检，别把坏包发出去
     log("跑自检…")
     p = run([os.path.join(portable_dir, "python", "python.exe"), "app.py", "--selftest"],

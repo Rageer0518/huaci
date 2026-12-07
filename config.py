@@ -18,9 +18,16 @@ DEFAULTS = {
     "bubble_need_ibeam": True,
     "tray": False,                 # 是否在任务栏通知区显示图标（默认不常驻）
     "ocr_engine": "auto",          # 识别引擎：auto / windows / rapidocr
+    "ocr_mode": "ocr",             # 截屏翻译方式：ocr（本地识别）| vision（视觉模型直翻）
     "restore_clipboard": True,     # 读完选区后还原你原来的剪贴板
     "panel_width": 460,            # 面板宽度（96 DPI 下的像素，会按缩放自动放大）
     "hotkey": "ctrl+shift+t",
+    # 视觉模型：截屏后不 OCR，直接让多模态模型看图翻译
+    "vision": {
+        "api_key": "",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+    },
     "llm": {
         "api_key": "",
         "base_url": "https://api.deepseek.com",
