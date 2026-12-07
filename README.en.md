@@ -19,7 +19,7 @@ Windows 10 / 11 · [MIT](LICENSE) · [中文](README.md)
 
 ## Download
 
-- **Portable build (recommended)** → [huaci-portable-v1.3.8-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.3.8/huaci-portable-v1.3.8-win64.zip)
+- **Portable build (recommended)** → [huaci-portable-v1.3.9-win64.zip](https://github.com/Rageer0518/huaci/releases/download/v1.3.9/huaci-portable-v1.3.9-win64.zip)
   Unzip and double-click `启动划词译.vbs`. **No Python installation required** (~20 MB)
 - **From source** → `pip install -r requirements.txt`, then double-click `启动.vbs`
 
