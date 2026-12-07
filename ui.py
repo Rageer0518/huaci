@@ -733,7 +733,7 @@ class Overlay:
 class _Panel:
     """翻译结果面板。"""
 
-    MAX_LINES = 16
+    MAX_LINES = 16          # 兜底上限（屏幕很矮时用）
 
     def __init__(self, ov: Overlay):
         self.o = ov
@@ -785,9 +785,18 @@ class _Panel:
         self.trans_row.pack(fill="x", pady=(ov.px(12), 0))
         self.bar = tk.Frame(self.trans_row, bg=T.ACCENT, width=self.bar_w)
         self.bar.pack(side="left", fill="y")
-        self.trans = tk.Label(self.trans_row, text="", bg=T.BG, fg=T.TEXT, anchor="w",
-                              justify="left", font=ov.font(F_TRANS), padx=self.gap)
+        self.trans = tk.Text(self.trans_row, bg=T.BG, fg=T.TEXT, bd=0,
+                             highlightthickness=0, wrap="none", height=1,
+                             state="disabled", cursor="arrow",
+                             font=ov.font(F_TRANS), padx=self.gap, pady=0,
+                             spacing1=0, spacing2=ov.px(3), spacing3=0,
+                             insertwidth=0,
+                             selectbackground=T.SELECT,
+                             inactiveselectbackground=T.SELECT)
         self.trans.pack(side="left", fill="x", expand=True)
+        self.trans_scrollable = False
+        self.trans.bind("<MouseWheel>", self._wheel)
+        self.win.bind("<MouseWheel>", self._wheel)
 
         # 原文（小字、灰）
         self.orig = tk.Label(self.body, text="", bg=T.BG, fg=T.DIM, anchor="w",
@@ -853,13 +862,38 @@ class _Panel:
             self.foot.pack_forget()
 
     # -- 内容 ------------------------------------------------------
+    def _max_lines(self) -> int:
+        """屏幕高度的 58% 能放多少行——不同分辨率的机器自动适配。"""
+        try:
+            _, t, _, b = sys_win.work_area(*sys_win.cursor_pos())
+            line_h = (self.o.tkfont(F_TRANS).metrics("linespace")
+                      + self.o.px(3)) or 24
+            return max(8, min(40, int(((b - t) * 0.58) // line_h)))
+        except Exception:
+            return self.MAX_LINES
+
     def _set_trans(self, text: str, keep_full: bool = True) -> bool:
-        lines, cut = wrap_text(text, self.o.tkfont(F_TRANS), self.avail_trans,
-                               self.MAX_LINES)
-        self.trans.configure(text="\n".join(lines), fg=T.TEXT)
+        """整段折行后塞进 Text；超出可视高度就让滚轮滚，不再截断。"""
+        lines, _ = wrap_text(text, self.o.tkfont(F_TRANS), self.avail_trans, None)
+        cap = self._max_lines()
+        show = lines[:cap]
+        self.trans.configure(state="normal", fg=T.TEXT)
+        self.trans.delete("1.0", "end")
+        self.trans.insert("1.0", "\n".join(show))
+        self.trans.configure(state="disabled", height=max(1, len(show)))
+        self.trans_scrollable = len(lines) > cap
         if keep_full:
             self._full_text = text
-        return cut
+        return self.trans_scrollable
+
+    def _wheel(self, e):
+        if not self.trans_scrollable:
+            return "break"
+        try:
+            self.trans.yview_scroll(int(-1 * (e.delta / 120)), "units")
+        except Exception:
+            pass
+        return "break"
 
     def _set_orig(self, text: str):
         lines, _ = wrap_text(text, self.o.tkfont(F_ORIG), self.avail_orig, 3)
@@ -886,7 +920,8 @@ class _Panel:
         self._stop_spin()
         self._full_text = ""
         self.bar.configure(bg=T.FAINT)
-        self.trans.configure(text="正在翻译…", fg=T.DIM)
+        self._set_trans("正在翻译…", keep_full=False)
+        self.trans.configure(fg=T.DIM)
         self._show_orig(False)
         self._show_foot(False)
         self._paint_copy(disabled=True)
@@ -925,7 +960,7 @@ class _Panel:
         if isinstance(ms, (int, float)):
             bits.append(f"{ms:.2f}s")
         if cut:
-            bits.append("已省略")
+            bits.append("滚轮查看全部")
         if result.get("truncated"):
             bits.append("原文过长")
         self.foot_l.configure(text=" · ".join(bits) + "   Esc 关闭")
