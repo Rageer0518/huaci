@@ -305,6 +305,15 @@ def is_text_cursor() -> bool:
         return False
 
 
+def virtual_screen():
+    """整个桌面（含多显示器）的边界：(x, y, width, height)。"""
+    try:
+        return (user32.GetSystemMetrics(76), user32.GetSystemMetrics(77),
+                user32.GetSystemMetrics(78), user32.GetSystemMetrics(79))
+    except Exception:
+        return 0, 0, user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+
+
 def work_area(x: int = None, y: int = None):
     """返回鼠标（或指定点）所在显示器的可用区域 (left, top, right, bottom)。"""
     if x is None:

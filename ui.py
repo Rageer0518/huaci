@@ -359,6 +359,9 @@ class Overlay:
     def panel_visible(self) -> bool:
         return self._panel is not None
 
+    def panel_pinned(self) -> bool:
+        return bool(self._panel is not None and self._panel.pinned)
+
     def _ensure_panel(self):
         if self._panel is None:
             self._panel = _Panel(self)
@@ -443,6 +446,7 @@ class _Panel:
     def __init__(self, ov: Overlay):
         self.o = ov
         self.rect = None
+        self.pinned = False          # 钉住后，点别处不会自动关
         self._spinner_job = None
         self._spin = 0
         self._drag = None
@@ -450,6 +454,10 @@ class _Panel:
 
         self.width = ov.px(ov.cfg.get("panel_width", 460))
         self.pad = ov.px(18)
+        self.bar_w = ov.px(2)
+        self.gap = ov.px(12)
+        self.avail_trans = self.width - 2 * self.pad - 2 - self.bar_w - self.gap * 2
+        self.avail_orig = self.width - 2 * self.pad - 2
 
         win = tk.Toplevel(ov.root)
         win.overrideredirect(True)
@@ -465,21 +473,34 @@ class _Panel:
         self.body = tk.Frame(self.shell, bg=T.BG)
         self.body.pack(fill="both", expand=True, padx=self.pad, pady=ov.px(14))
 
-        # 头部：语言对 + 复制 + 关闭
+        # 头部：语言对 + 钉住 / 复制 / 关闭
         self.head = tk.Frame(self.body, bg=T.BG)
         self.head.pack(fill="x")
         self.meta = tk.Label(self.head, text="", bg=T.BG, fg=T.FAINT,
                              font=ov.font(F_META), anchor="w")
         self.meta.pack(side="left")
+
         self.close_btn = self._btn(self.head, "✕", self.o.hide_panel)
         self.close_btn.pack(side="right")
         self.copy_btn = self._btn(self.head, "复制", self._copy)
-        self.copy_btn.pack(side="right", padx=(0, ov.px(4)))
+        self.copy_btn.pack(side="right", padx=(0, ov.px(3)))
+        self.pin_btn = self._btn(self.head, "钉住", self.toggle_pin)
+        self.pin_btn.pack(side="right", padx=(0, ov.px(3)))
+        self.pin_btn.bind("<Enter>", lambda e: self._paint_pin(True))
+        self.pin_btn.bind("<Leave>", lambda e: self._paint_pin(False))
 
-        # 译文（主）
-        self.trans = tk.Label(self.body, text="", bg=T.BG, fg=T.TEXT, anchor="w",
-                              justify="left", font=ov.font(F_TRANS))
-        self.trans.pack(fill="x", pady=(ov.px(8), 0))
+        # 头部下面一道极细的分隔线
+        self.hair = tk.Frame(self.body, bg=T.HAIR, height=1)
+        self.hair.pack(fill="x", pady=(ov.px(11), 0))
+
+        # 译文：左边一道 2px 的强调竖线
+        self.trans_row = tk.Frame(self.body, bg=T.BG)
+        self.trans_row.pack(fill="x", pady=(ov.px(12), 0))
+        self.bar = tk.Frame(self.trans_row, bg=T.ACCENT, width=self.bar_w)
+        self.bar.pack(side="left", fill="y")
+        self.trans = tk.Label(self.trans_row, text="", bg=T.BG, fg=T.TEXT, anchor="w",
+                              justify="left", font=ov.font(F_TRANS), padx=self.gap)
+        self.trans.pack(side="left", fill="x", expand=True)
 
         # 原文（小字、灰）
         self.orig = tk.Label(self.body, text="", bg=T.BG, fg=T.DIM, anchor="w",
@@ -500,6 +521,7 @@ class _Panel:
 
         self.orig.pack_forget()
         self.foot.pack_forget()
+        self._paint_pin(False)
 
     # -- 小组件 ----------------------------------------------------
     def _btn(self, parent, text, cmd):
@@ -510,6 +532,18 @@ class _Panel:
         b.bind("<Enter>", lambda e: b.configure(fg=T.TEXT, bg=T.BG_SOFT))
         b.bind("<Leave>", lambda e: b.configure(fg=T.FAINT, bg=T.BG))
         return b
+
+    # -- 钉住 ------------------------------------------------------
+    def toggle_pin(self):
+        self.pinned = not self.pinned
+        self._paint_pin(False)
+
+    def _paint_pin(self, hover: bool):
+        if self.pinned:
+            self.pin_btn.configure(text="已钉住", fg=T.ACCENT, bg=T.BG)
+        else:
+            self.pin_btn.configure(text="钉住", fg=T.TEXT if hover else T.FAINT,
+                                   bg=T.BG_SOFT if hover else T.BG)
 
     def _start_drag(self, e):
         self._drag = (e.x_root, e.y_root, self.win.winfo_x(), self.win.winfo_y())
@@ -525,28 +559,27 @@ class _Panel:
 
     def _show_orig(self, on: bool):
         if on:
-            self.orig.pack(fill="x", pady=(self.o.px(8), 0))
+            self.orig.pack(fill="x", pady=(self.o.px(10), 0))
         else:
             self.orig.pack_forget()
 
     def _show_foot(self, on: bool):
         if on:
-            self.foot.pack(fill="x", pady=(self.o.px(11), 0))
+            self.foot.pack(fill="x", pady=(self.o.px(12), 0))
         else:
             self.foot.pack_forget()
 
     # -- 内容 ------------------------------------------------------
     def _set_trans(self, text: str, keep_full: bool = True) -> bool:
-        avail = self.width - 2 * self.pad - 2
-        lines, cut = wrap_text(text, self.o.tkfont(F_TRANS), avail, self.MAX_LINES)
+        lines, cut = wrap_text(text, self.o.tkfont(F_TRANS), self.avail_trans,
+                               self.MAX_LINES)
         self.trans.configure(text="\n".join(lines), fg=T.TEXT)
         if keep_full:
             self._full_text = text
         return cut
 
     def _set_orig(self, text: str):
-        avail = self.width - 2 * self.pad - 2
-        lines, _ = wrap_text(text, self.o.tkfont(F_ORIG), avail, 3)
+        lines, _ = wrap_text(text, self.o.tkfont(F_ORIG), self.avail_orig, 3)
         self.orig.configure(text="\n".join(lines))
 
     def _stop_spin(self):
@@ -569,6 +602,7 @@ class _Panel:
         from translate import LANG_NAME
         self._stop_spin()
         self._full_text = ""
+        self.bar.configure(bg=T.FAINT)
         self.trans.configure(text="正在翻译…", fg=T.DIM)
         self._show_orig(False)
         self._show_foot(False)
@@ -588,6 +622,7 @@ class _Panel:
             result.get("provider", ""), result.get("provider", ""))
 
         self.meta.configure(text=f"{src_show} → {tgt}")
+        self.bar.configure(bg=T.ACCENT)
         body = (result.get("text") or "").strip() or "（空）"
         cut = self._set_trans(body)
 
@@ -595,7 +630,6 @@ class _Panel:
         self._set_orig(o)
         self._show_orig(True)
 
-        # 底栏：引擎 · token 用量 · 耗时
         if engine == "AI":
             model = ((self.o.cfg.get("llm") or {}).get("model") or "AI").lower()
             engine = "DeepSeek" if "deepseek" in model else model
@@ -621,8 +655,9 @@ class _Panel:
     def render_error(self, x, y, msg: str):
         self._stop_spin()
         self.meta.configure(text="出错了")
+        self.bar.configure(bg=T.DANGER)
         self._full_text = ""
-        self._set_trans(msg, keep_full=False)
+        cut = self._set_trans(msg, keep_full=False)
         self.trans.configure(fg=T.DANGER)
         self._show_orig(False)
         self.foot_l.configure(text="Esc 关闭")
@@ -667,7 +702,7 @@ class _Panel:
         hwnd = _hwnd(win)
         if hwnd:
             sys_win.make_noactivate(hwnd)
-            sys_win.set_region_round(hwnd, w, h, self.o.px(14))
+            sys_win.set_region_round(hwnd, w, h, self.o.px(16))
         self.rect = (int(px), int(py), int(px) + w, int(py) + h)
         try:
             alpha = float(win.attributes("-alpha"))
@@ -724,7 +759,7 @@ def open_settings(root: tk.Tk, ov: Overlay, cfg: dict, on_saved, on_quit=None):
     titles.pack(side="left", anchor="w")
     tk.Label(titles, text="划词译", bg=T.BG, fg=T.TEXT,
              font=ov.font(23, bold=True)).pack(anchor="w")
-    tk.Label(titles, text="选中文字 → 点小气泡，或按 Ctrl+Shift+T",
+    tk.Label(titles, text="选中文字点小气泡 · Ctrl+Shift+T 直翻 · Ctrl+Alt+S 截屏翻译",
              bg=T.BG, fg=T.FAINT, font=ov.font(11.5)).pack(anchor="w", pady=(s(4), 0))
 
     def hr(pady=18):

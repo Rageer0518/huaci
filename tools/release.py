@@ -31,7 +31,10 @@ DEFAULT_PORTABLE = os.path.join(WORKSPACE, "build", "huaci-portable")
 RUNTIME_FILES = [
     "app.py", "sys_win.py", "translate.py", "ui.py", "bubble.py",
     "tray.py", "usage.py", "config.py", "config.example.json", "LICENSE",
+    "ocr.py", "capture.py",
 ]
+# 运行时要用到的资源脚本
+EXTRA_FILES = [("tools/ocr.ps1", "tools/ocr.ps1")]
 # 便携版特有的启动器留在骨架里；仓库里只有共享的安装器
 LAUNCHERS = ["安装快捷键.vbs"]
 PORTABLE_ONLY = ["启动划词译.vbs", "使用说明.txt"]
@@ -119,6 +122,10 @@ def build_portable(portable_dir: str, version: str) -> str:
     os.makedirs(os.path.join(portable_dir, "tools"), exist_ok=True)
     shutil.copy2(os.path.join(ROOT, "tools", "install_hotkey.ps1"),
                  os.path.join(portable_dir, "tools", "install_hotkey.ps1"))
+    for src, dst in EXTRA_FILES:
+        target = os.path.join(portable_dir, dst)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, src), target)
 
     for junk in ("config.json", "usage.json", "huaci.log", "dbg.out"):
         try:

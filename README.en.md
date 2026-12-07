@@ -43,6 +43,7 @@ This one is deliberately thin: a single job, implemented close to the OS.
 | --- | --- |
 | Select → bubble | A small bubble appears next to the selection; click it |
 | Global hotkey | `Ctrl+Shift+T` translates the current selection without the bubble |
+| Screen OCR | `Ctrl+Alt+S` — drag a box, OCR it, translate. Works on images, videos and games |
 | Multiple engines | Google (keyless) / any OpenAI-compatible LLM / MyMemory fallback |
 | Cost visibility | The panel footer shows tokens, latency and today's running total |
 | Auto direction | Chinese selections translate to English and vice versa |
@@ -74,9 +75,11 @@ Optional autostart: double-click `autostart_on.vbs` to install, `autostart_off.v
 | `Ctrl+Shift+O` | Settings |
 | `Ctrl+Shift+Q` | Quit |
 | `Esc` | Close the panel |
+| `Ctrl+Alt+S` | Screen-OCR translation (drag a box) |
 | `Ctrl+Alt+H` | **Launch the app** (works even when it isn't running) |
 
-The panel can be dragged; `复制` copies the translation; clicking outside dismisses it.
+The panel can be dragged; `复制` copies the translation; clicking outside dismisses it —
+press **「钉住」** to pin it so it stays while you work.
 
 > The `Ctrl+Shift+*` hotkeys are registered by the app itself, so they do nothing while it
 > isn't running. `Ctrl+Alt+H` lives on a Start Menu shortcut and is handled by Explorer,
@@ -121,7 +124,9 @@ The bubble itself is a **layered window** (`UpdateLayeredWindow`) painted from a
 ## Known limitations
 
 - **Elevated windows** (Task Manager, admin apps) ignore synthetic `Ctrl+C` from a normal process — Windows UIPI.
-- **Text inside images** can't be selected; that would need OCR.
+- **Text inside images / videos** goes through screen OCR (`Ctrl+Alt+S`), which uses the
+  built-in `Windows.Media.Ocr` engine — it needs a Chinese or English OCR language pack,
+  present by default on most Windows installs.
 - The clipboard is briefly used and restored; clipboard-history tools may record the intermediate entry.
 - A few custom-drawn apps (some games, UWP) don't honour synthetic `Ctrl+C`.
 - Windows only. macOS would need a separate Accessibility-API implementation.

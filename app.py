@@ -18,7 +18,9 @@ import threading
 import time
 import tkinter as tk
 
+import capture
 import config
+import ocr
 import sys_win
 import translate
 import tray
@@ -28,6 +30,7 @@ import ui
 LOG_PATH = os.path.join(config.APP_DIR, "huaci.log")
 
 VK_T, VK_O, VK_Q, VK_ESC = 0x54, 0x4F, 0x51, 0x1B
+VK_S = 0x53
 
 
 def log(msg: str) -> None:
@@ -89,6 +92,7 @@ class App:
         self._last_drag = 0.0
         self._bubble_hide_job = None
         self._swallow_up = False
+        self._capturing = None
 
         self.hooks = None
         self.tray = None
@@ -165,6 +169,11 @@ class App:
         return False
 
     def _hotkey(self, ev: dict) -> bool:
+        # Ctrl+Alt+S：截屏翻译（图片、视频里选不中文字的场景）
+        if ev.get("ctrl") and ev.get("alt") and not ev.get("shift") \
+                and ev.get("vk") == VK_S:
+            self.q.put(("hotkey", "ocr"))
+            return True
         if not (ev.get("ctrl") and ev.get("shift")) or ev.get("alt"):
             return False
         vk = ev.get("vk")
@@ -204,7 +213,8 @@ class App:
             x, y = args
             if self.ov.bubble_visible() and not ui.point_in(self.ov.bubble_rect, x, y):
                 self.ov.hide_bubble()
-            if self.ov.panel_visible() and not ui.point_in(self.ov.panel_rect, x, y):
+            if (self.ov.panel_visible() and not self.ov.panel_pinned()
+                    and not ui.point_in(self.ov.panel_rect, x, y)):
                 self.ov.hide_panel()
         elif kind == "tray":
             action = args[0]
@@ -218,6 +228,8 @@ class App:
             action = args[0]
             if action == "translate":
                 self.translate_now()
+            elif action == "ocr":
+                self.start_ocr()
             elif action == "settings":
                 self.open_settings()
             elif action == "quit":
@@ -250,6 +262,53 @@ class App:
         self._bubble_hide_job = None
         if not ui.point_in(self.ov.bubble_rect, *sys_win.cursor_pos()):
             self.ov.hide_bubble()
+
+    # ------------------------------------------------------------ 截屏翻译
+    def start_ocr(self):
+        if self._capturing is not None or self._busy:
+            return
+        self.ov.hide_bubble()
+        self.ov.hide_panel()
+        self._capturing = capture.RegionCapture(self.root, self._on_region)
+        self._capturing.start()
+
+    def _on_region(self, box):
+        self._capturing = None
+        if not box:
+            return
+        try:
+            img = capture.grab_region(box)
+            path = capture.save_temp(img)
+        except Exception as e:
+            self.ov.show_error(box[2], box[3], f"截图失败：{e}")
+            return
+        x, y = box[2], box[3]
+        self.ov.show_loading(x, y, "", self.cfg.get("target", "zh-CN"))
+        self._busy = True
+        threading.Thread(target=self._ocr_work, args=(path, x, y), daemon=True).start()
+
+    def _ocr_work(self, path: str, x: int, y: int):
+        try:
+            text = ocr.recognize(path)
+            if not text.strip():
+                self.q.put(("error", x, y,
+                            "没识别到文字\n框紧一点，或者等画面清晰了再截"))
+                return
+            t0 = time.time()
+            res = translate.translate(text, self.cfg)
+            res["elapsed"] = time.time() - t0
+            tok = (res.get("usage") or {}).get("total")
+            if tok:
+                usage.add(int(tok))
+            res["today"] = usage.today()
+            self.q.put(("result", x, y, res, text))
+        except ocr.OcrError as e:
+            self.q.put(("error", x, y, str(e)))
+        except Exception as e:
+            log(f"ocr error: {e}")
+            self.q.put(("error", x, y, f"出错：{e}"))
+        finally:
+            self._busy = False
 
     # ------------------------------------------------------------ 翻译
     def on_bubble_click(self):
@@ -329,7 +388,7 @@ class App:
         self.ov.toast("已保存")
 
     def intro(self):
-        self.ov.toast("划词译已就绪 · 选中文字后点小圆点")
+        self.ov.toast("划词译已就绪 · 划词点气泡 · Ctrl+Alt+S 截屏翻译")
 
     def quit(self):
         try:
